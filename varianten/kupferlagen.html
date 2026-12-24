@@ -341,7 +341,7 @@ const Bild = {
     aufbau(X) {
         if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error('keine Gleitkomma-Ziele');
         leer = gl.createVertexArray(); this.X = X; this.Z = null; this.VPa = null; this.zahl = 0; this.sNeu = true;
-        this.p = { auf: programm(VOLL, `#define LINSE ${X.linsentakt || 22}\n` + F_AUFLOESEN), ao: programm(VOLL, F_AO), weich: programm(VOLL, F_WEICH), zeit: programm(VOLL, F_ZEIT), klein: programm(VOLL, F_KLEIN), gross: programm(VOLL, F_GROSS),
+        this.p = { auf: programm(VOLL, `#define LINSE ${X.linsentakt || 22}\n` + (X.hell ? F_AUFLOESEN.replace("HELL 6.", "HELL 1e6") : F_AUFLOESEN)), ao: programm(VOLL, F_AO), weich: programm(VOLL, F_WEICH), zeit: programm(VOLL, F_ZEIT), klein: programm(VOLL, F_KLEIN), gross: programm(VOLL, F_GROSS),
             fertig: programm(VOLL, F_FERTIG.replace('FARBE', X.farbe || 'vec3 farbe(vec3 c,vec2 q){return zurueck(c);}')) };
         const k = this.sk = X.schattenkarte || 2048; this.tS = textur(k, k, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.NEAREST); this.fS = rahmen(null, this.tS); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
         this.env = umgebung(X.umwelt); X.laden();
@@ -405,7 +405,7 @@ const Lauf = { stufe: 1, mittel: 16, letzte: 0, t: 0, wach: false, handle: 0, re
 function starte(X) {
     let verloren = false, zb = 0, zh = 0, folge = 0, vorher = 0, fest = false; const REIF = PARAM.has('n') ? +PARAM.get('n') : RUHE ? 40 : 48;
     const messen = () => {
-        const b = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight, d = Math.min(devicePixelRatio || 1, X.dichte || 1.5, 1900 / Math.max(b, h) * 1.25) * Lauf.stufe, pb = Math.max(8, Math.round(b * d)), ph = Math.max(8, Math.round(h * d));
+        const b = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight, d = Math.min(devicePixelRatio || 1, 2, Math.sqrt((X.punkte || 2.1e6) / (b * h))) * Lauf.stufe, pb = Math.max(8, Math.round(b * d)), ph = Math.max(8, Math.round(h * d));
         if (pb === zb && ph === zh) return; zb = el.width = pb; zh = el.height = ph; X.groesse(b, h); Bild.groesse(pb, ph); Lauf.reif = 0;
     };
     const takt = jetzt => {
@@ -531,7 +531,7 @@ const VSS = G_LAGE + `layout(location=0)in vec3 aP;layout(location=3)in vec2 aM;
 
 // ---------------------------------------------------------------- Szene
 const Szene = {
-    umwelt: UMWELT, dichte: 1.4, ao: [.55, 1.35], linse: [.62, 10, .0085, .0011], linsentakt: 20, film: [1.42, 0, 1.2, .45], hof: .07, schattenkarte: 2048, schattenfest: true, vorab: true, traege: .09,
+    umwelt: UMWELT, ao: [.55, 1.35], linse: [.62, 10, .0085, .0011], linsentakt: 20, film: [1.42, 0, 1.2, .45], hof: .07, schattenkarte: 2048, schattenfest: true, vorab: true, traege: .09,
     farbe: `vec3 farbe(vec3 c,vec2 q){c=pow(max(c,0.),vec3(1.42));float l=dot(c,vec3(.2126,.7152,.0722));c=max(mix(vec3(l),c,1.50),0.);return zurueck(c);}`,
     licht: { r: [-.95, 1.0, .30], ziel: [0, -1.5, 0], weit: 16, b: 10.5, gross: .10, maxi: 1.3 },
     kam: { O: [0, 0, 9], Z: [0, 0, 0], oben: [0, 1, 0], tan: .2, n: 1, w: 60 },
@@ -543,7 +543,7 @@ const Szene = {
     auf: RUHE || WENIG ? .27 : .62, za: .27, va: 0, gier: 0, zg: 0, vg: 0, sx: 0, zs: 0, vs: 0, hand: 0, still: 9, drift: 0, uhr: 3, puls: [], tief: new Float32Array(13),
     stand() {
         const K = this.kam, z = zwei, a = this.auf, d = this.drift, g = (z ? -.10 : -.20) + this.gier + .05 * Math.sin(d * .19), e = (z ? .74 : .60) - .06 * a + .02 * Math.sin(d * .13 + 1), w = K.weg * (1 + .20 * a + .02 * Math.sin(d * .11));
-        K.Z = [this.sx + .35 * Math.sin(d * .15), (z ? -1.2 : -1.45) - 1.5 * a, z ? .9 : .6]; K.O = plus(K.Z, [Math.sin(g) * Math.cos(e) * w, Math.sin(e) * w, Math.cos(g) * Math.cos(e) * w]); K.n = w * .45; K.w = w * 2.6; this.linse[1] = w - .1; this.linse[0] = (zwei ? .040 : .046) * w;
+        K.Z = [(z ? .28 : 0) + this.sx + .35 * Math.sin(d * .15), (z ? -1.2 : -1.45) - 1.5 * a, z ? .9 : .6]; K.O = plus(K.Z, [Math.sin(g) * Math.cos(e) * w, Math.sin(e) * w, Math.cos(g) * Math.cos(e) * w]); K.n = w * .45; K.w = w * 2.6; this.linse[1] = w - .1; this.linse[0] = (zwei ? .040 : .046) * w;
         let s = 0; for (let i = 0; i < 12; i++) { this.tief[i] = s * a; s += i ? .20 + MASS[Math.min(i, 10)][2] * 1.7 : .85; } this.tief[12] = this.tief[11];
     },
     strom(k, x) { if (this.puls.length > 3) this.puls.shift(); this.puls.push({ k, t: 0 }); },

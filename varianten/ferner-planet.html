@@ -137,7 +137,7 @@ function starte(W, attr) {
     const holen = () => { gl = el.getContext('webgl2', Object.assign({ alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' }, attr)); return gl; };
     const messen = () => {
         const b = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight;
-        const d = Math.min(devicePixelRatio || 1, W.dichte || 1.5) * Lauf.stufe;
+        const d = Math.max(Math.min(devicePixelRatio || 1, W.dichte || 1.5), W.mindest || 0) * Lauf.stufe;
         const pb = Math.max(2, Math.round(b * d)), ph = Math.max(2, Math.round(h * d));
         if (pb === zuletztB && ph === zuletztH) return;
         zuletztB = el.width = pb; zuletztH = el.height = ph;
@@ -346,7 +346,7 @@ function zeig(id, x, y, art) {
     finger.set(id, [(x / mb - .5) * 2, (y / mh - .5) * 2]);
 }
 function bewege(dt) {
-    zeit += dt; let n = 0, x = 0, y = 0; for (const f of finger.values()) { x += f[0]; y += f[1]; n++; } blick.zx = n ? klemm(x / n, -1, 1) * .20 : 0; blick.zy = n ? klemm(y / n, -1, 1) * -.055 : 0;
+    zeit += dt; let n = 0, x = 0, y = 0; for (const f of finger.values()) { x += f[0]; y += f[1]; n++; } blick.zx = n ? klemm(x / n, -1, 1) * .34 : 0; blick.zy = n ? klemm(y / n, -1, 1) * -.055 : 0;
     const k = n ? 7 : 1.6, c = 2 * Math.sqrt(k); blick.vx += (k * (blick.zx - blick.x) - c * blick.vx) * dt; blick.vy += (k * (blick.zy - blick.y) - c * blick.vy) * dt; blick.x += blick.vx * dt; blick.y += blick.vy * dt;
     const r = tagZiel - tag; tagV += ((r > .0005 ? Math.min(.085, r * .55 + .004) : 0) - tagV) * (1 - Math.exp(-dt * 1.4)); if (r > 0) { tag = Math.min(tagZiel, tag + tagV * dt); } else if (tag >= 1) { tag -= Math.floor(tag); tagZiel = tag; }
     if (!WENIG) { naechst -= dt; if (naechst < 0 && sturmZ <= 0) { sturmZ = 1; naechst = 34 + Math.random() * 22; } } if (sturmZ > 0) { sturmZ -= dt / 17; sturm = Math.pow(Math.sin(Math.PI * klemm(sturmZ, 0, 1)), 2) * .42; } else sturm *= Math.exp(-dt);

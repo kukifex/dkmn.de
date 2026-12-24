@@ -137,7 +137,7 @@ function starte(W, attr) {
     const holen = () => { gl = el.getContext('webgl2', Object.assign({ alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' }, attr)); return gl; };
     const messen = () => {
         const b = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight;
-        const d = Math.min(devicePixelRatio || 1, W.dichte || 1.5) * Lauf.stufe;
+        const d = Math.max(Math.min(devicePixelRatio || 1, W.dichte || 1.5), W.mindest || 0) * Lauf.stufe;
         const pb = Math.max(2, Math.round(b * d)), ph = Math.max(2, Math.round(h * d));
         if (pb === zuletztB && ph === zuletztH) return;
         zuletztB = el.width = pb; zuletztH = el.height = ph;

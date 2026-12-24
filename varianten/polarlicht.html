@@ -354,7 +354,7 @@ void main(){vec2 f=gl_FragCoord.xy/uB;vec2 t=vec2((f.x*2.-1.)*uBild.x,uBild.y+f.
 
 // ---------------------------------------------------------------- Zustand
 let P = {}, T = {}, Z = null, zwei = null, S = null, bild = null, box = null, ort = null;
-let zeit = 60, form = RUHE || WENIG ? 1 : .0, sturm = 0, stoss = null, licht = [.02, .1, .05];
+let zeit = 60, form = RUHE || WENIG ? 1 : .72, uhr = 0, zug = 0, sturm = 0, stoss = null, licht = [.02, .1, .05];
 const NX = 56, NY = 40, U = new Float32Array(NX * NY * 2), VV = new Float32Array(NX * NY * 2), finger = new Map(), blick = { x: 0, y: 0, zx: 0, zy: 0 };
 const inBild = (x, y) => [(x / el.clientWidth * 2 - 1) * bild[0], bild[1] + (1 - y / el.clientHeight) * bild[2]];
 function zeig(id, x, y, art) {
@@ -408,7 +408,8 @@ const W = {
         if (m === 2) { zeig(1, b * .5, h * .36, 'taste'); for (let i = 0; i < 75; i++) wellen(.016); sturm = .9; }
     },
     schritt(dt) {
-        const v = WENIG ? .25 : 1; zeit += dt * v; form += (1 - form) * (1 - Math.exp(-dt * (form < .9 ? 1.55 : .8)));
+        const v = WENIG ? .25 : 1; zeit += dt * v; const jetzt = performance.now(), echt = uhr ? Math.min((jetzt - uhr) / 1000, 1.5) : .3; uhr = jetzt; zug += echt;   // nach echter Uhr, auch auf langsamen Rechnern
+        const w40 = WENIG ? 0 : Math.exp(-((((zug + 8) % 40 - 34) / 1.5) ** 2)), soll = 1 - .30 * w40; form += (soll - form) * (1 - Math.exp(-echt * 2.6));
         const n = Math.ceil(dt / .017); let e = 0; for (let i = 0; i < n; i++) e = wellen(dt / n);
         const zs = stoss ? Math.exp(-(((stoss.t - .9) / .8) ** 2)) : 0; sturm += (zs - sturm) * (1 - Math.exp(-dt * (zs > sturm ? 3 : .7)));
         const g = 1 - Math.exp(-dt * 1.6); blick.x += (blick.zx - blick.x) * g; blick.y += (blick.zy - blick.y) * g;

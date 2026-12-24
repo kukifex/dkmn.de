@@ -205,18 +205,16 @@ function reihe(teile, schritt, form = [-1, -1, 1, -1, -1, 1, 1, 1]) {           
 function abstandsfeld(S, bx, by, k, x0, y0, hoehe) {
     const c = document.createElement('canvas'); c.width = bx; c.height = by; const g = c.getContext('2d', { willReadFrequently: true });
     for (const l of S.z) { g.setTransform(hoehe * k, 0, 0, hoehe * k, (x0 + l.x * hoehe) * k, (y0 + l.y * hoehe) * k); g.fill(new Path2D(l.pfad), 'nonzero'); }
-    const p = g.getImageData(0, 0, bx, by).data, N = bx * by, aus = new Float32Array(N), I = 1e12;
-    const edt = innen => {                                                                         // exakte euklidische Abstandstransformation, Kantenlage aus der Deckung
-        const f = new Float64Array(N), m = Math.max(bx, by), d = new Float64Array(m), v = new Int32Array(m), z = new Float64Array(m + 1), q = new Float64Array(m);
-        for (let i = 0; i < N; i++) { const a = p[i * 4 + 3] / 255, t = innen ? 1 - a : a; f[i] = t <= 0 ? I : t >= 1 ? 0 : Math.pow(Math.max(0, .5 - t), 2); }
-        const eins = (n, von, st) => {
-            let u = 0; for (let i = 0; i < n; i++) q[i] = f[von + i * st]; v[0] = 0; z[0] = -I; z[1] = I;
-            for (let i = 1; i < n; i++) { let s; do { const r = v[u]; s = (q[i] - q[r] + i * i - r * r) / (i - r) / 2; } while (s <= z[u] && --u > -1); u++; v[u] = i; z[u] = s; z[u + 1] = I; }
-            u = 0; for (let i = 0; i < n; i++) { while (z[u + 1] < i) u++; const r = v[u]; d[i] = (i - r) * (i - r) + q[r]; } for (let i = 0; i < n; i++) f[von + i * st] = d[i];
-        };
-        for (let x = 0; x < bx; x++) eins(by, x, bx); for (let y = 0; y < by; y++) eins(bx, y * bx, 1); return f;
-    };
-    const a = edt(false), i = edt(true); for (let n = 0; n < N; n++) aus[n] = (Math.sqrt(a[n]) - Math.sqrt(i[n])) / k;
+    const p = g.getImageData(0, 0, bx, by).data, N = bx * by, aus = new Float32Array(N).fill(1e9), ex = new Float32Array(N), ey = new Float32Array(N), a = i => p[i * 4 + 3] / 255;
+    for (let y = 1; y < by - 1; y++) for (let x = 1; x < bx - 1; x++) {                              // Randpunkte auf Bruchteile eines Bildpunkts aus der Deckung
+        const i = y * bx + x, c = p[i * 4 + 3], o = p[(i - bx) * 4 + 3], u = p[(i + bx) * 4 + 3], l = p[i * 4 - 1], r = p[i * 4 + 7]; if (c === o && c === u && c === l && c === r) continue;
+        const nw = a(i - bx - 1), no = a(i - bx + 1), sw = a(i + bx - 1), so = a(i + bx + 1), gx = no + so - nw - sw + 1.4142 * (r - l) / 255, gy = sw + so - nw - no + 1.4142 * (u - o) / 255, m = Math.hypot(gx, gy); if (m < .05) continue;
+        const t = klemm(.5 - c / 255, -.5, .5) * (Math.abs(gx) + Math.abs(gy)) / m; ex[i] = x + gx / m * t; ey[i] = y + gy / m * t; aus[i] = t * t;
+    }
+    const nah = (i, x, y, j) => { if (aus[j] > 1e8) return; const dx = x - ex[j], dy = y - ey[j], d = dx * dx + dy * dy; if (d < aus[i]) { aus[i] = d; ex[i] = ex[j]; ey[i] = ey[j]; } };      // nächster Randpunkt wandert weiter
+    for (let y = 1; y < by; y++) { for (let x = 1; x < bx - 1; x++) { const i = y * bx + x; nah(i, x, y, i - 1); nah(i, x, y, i - bx); nah(i, x, y, i - bx - 1); nah(i, x, y, i - bx + 1); } for (let x = bx - 2; x >= 0; x--) { const i = y * bx + x; nah(i, x, y, i + 1); } }
+    for (let y = by - 2; y >= 0; y--) { for (let x = bx - 2; x > 0; x--) { const i = y * bx + x; nah(i, x, y, i + 1); nah(i, x, y, i + bx); nah(i, x, y, i + bx - 1); nah(i, x, y, i + bx + 1); } for (let x = 1; x < bx; x++) { const i = y * bx + x; nah(i, x, y, i - 1); } }
+    for (let i = 0; i < N; i++) aus[i] = (p[i * 4 + 3] > 127 ? -1 : 1) * Math.sqrt(aus[i]) / k;
     return aus;
 }
 

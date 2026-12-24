@@ -405,7 +405,7 @@ const Lauf = { stufe: 1, mittel: 16, letzte: 0, t: 0, wach: false, handle: 0, re
 function starte(X) {
     let verloren = false, zb = 0, zh = 0, folge = 0, vorher = 0, fest = false; const REIF = PARAM.has('n') ? +PARAM.get('n') : RUHE ? 40 : 48;
     const messen = () => {
-        const b = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight, d = Math.min(devicePixelRatio || 1, X.dichte || 1.5, 1900 / Math.max(b, h) * 1.25) * Lauf.stufe, pb = Math.max(8, Math.round(b * d)), ph = Math.max(8, Math.round(h * d));
+        const b = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight, d = Math.min(devicePixelRatio || 1, 2, Math.sqrt((X.punkte || 2.1e6) / (b * h))) * Lauf.stufe, pb = Math.max(8, Math.round(b * d)), ph = Math.max(8, Math.round(h * d));
         if (pb === zb && ph === zh) return; zb = el.width = pb; zh = el.height = ph; X.groesse(b, h); Bild.groesse(pb, ph); Lauf.reif = 0;
     };
     const takt = jetzt => {
@@ -586,7 +586,7 @@ const FSG = G_MATH + `uniform vec2 uB;uniform vec4 uGr;uniform float uKalt[10];u
 
 // ---------------------------------------------------------------- Szene
 const Szene = {
-    umwelt: G_MATH.slice(0, 0) + UMWELT, dichte: 1.5, ao: [.34, 1.25], linse: [0, 1, 0, 0], film: [1.10, 0, .8, .35], hof: .13, schattenkarte: 2048, schattenfest: true, vorab: true, traege: .085,
+    umwelt: G_MATH.slice(0, 0) + UMWELT, ao: [.34, 1.25], linse: [0, 1, 0, 0], film: [1.10, 0, .8, .35], hof: .13, schattenkarte: 2048, schattenfest: true, vorab: true, traege: .085,
     farbe: `vec3 farbe(vec3 c,vec2 q){c=pow(max(c,0.),vec3(1.32));float l=dot(c,vec3(.2126,.7152,.0722));c=max(mix(vec3(l),c,1.36),0.);return zurueck(c)*1.02;}`,
     licht: { r: [-.55, 1.25, .95], ziel: [0, 0, 0], weit: 8, b: 4.2, gross: .16, maxi: 1.2 },
     kam: { O: [0, 0, 9], Z: [0, 0, 0], oben: [0, 1, 0], tan: .26, n: .5, w: 40 },
@@ -604,7 +604,7 @@ const Szene = {
         const K = this.kam, d = this.dreh + 0 + .09 * Math.sin(this.drift * .23) + .04 * Math.sin(this.drift * .391 + 1), n = this.neig + .012 + .018 * Math.sin(this.drift * .17 + .6);
         K.O = plus(K.ziel, [Math.sin(d) * Math.cos(n) * K.weg, Math.sin(n) * K.weg, Math.cos(d) * Math.cos(n) * K.weg]); K.Z = K.ziel;
     },
-    zeig(id, x, y, art) { if (art === 'gross') { this.kUhr = 0; return; } if (art === 'ende' || art === 'los') { if (art === 'ende') this.hand = 0; return; } this.hand = 1; this.still = 0; this.mx = x; this.my = y; this.zd = (.5 - x) * .64; this.zn = (y - .5) * .42; this.zga = (x - .5) * 3.0; this.zgh = (.5 - y) * 1.3; },
+    zeig(id, x, y, art) { if (art === 'gross') { if (this.kUhr < 0) this.kUhr = 0; return; } if (art === 'ende' || art === 'los') { if (art === 'ende') this.hand = 0; return; } this.hand = 1; this.still = 0; this.mx = x; this.my = y; this.zd = (.5 - x) * .64; this.zn = (y - .5) * .42; this.zga = (x - .5) * 3.0; this.zgh = (.5 - y) * 1.3; },
     schritt(dt) {
         this.still = (this.still || 0) + dt; const los = !this.hand || this.still > 5; if (los) { this.zd = 0; this.zn = 0; }
         for (let n = Math.ceil(dt / .008), q = dt / n; n--;) {                              // die Kamera hat Masse und Reibung (kritisch gedämpft)

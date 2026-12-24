@@ -14,10 +14,10 @@ Schalter: ?ruhe  ?moment=1 (Loch mitten in der Schrift)  2 (im Vorüberziehen)  
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#05070b">
+<meta name="theme-color" content="#0b1720">
 <title>DKMN</title>
 <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #05070b; overscroll-behavior: none; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1720; overscroll-behavior: none; }
     #buehne, #ersatz { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
     #buehne { touch-action: none; cursor: default; outline: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
     #buehne:focus-visible { outline: 2px solid #ffe2bd; outline-offset: -5px; }
@@ -138,7 +138,7 @@ function starte(W, attr) {
     const holen = () => { gl = el.getContext('webgl2', Object.assign({ alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' }, attr)); return gl; };
     const messen = () => {
         const b = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight;
-        const d = Math.min(devicePixelRatio || 1, W.dichte || 1.5) * Lauf.stufe;
+        const d = Math.max(Math.min(devicePixelRatio || 1, W.dichte || 1.5), W.mindest || 0) * Lauf.stufe;
         const pb = Math.max(2, Math.round(b * d)), ph = Math.max(2, Math.round(h * d));
         if (pb === zuletztB && ph === zuletztH) return;
         zuletztB = el.width = pb; zuletztH = el.height = ph;

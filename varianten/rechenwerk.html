@@ -341,7 +341,7 @@ const Bild = {
     aufbau(X) {
         if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error('keine Gleitkomma-Ziele');
         leer = gl.createVertexArray(); this.X = X; this.Z = null; this.VPa = null; this.zahl = 0; this.sNeu = true;
-        this.p = { auf: programm(VOLL, `#define LINSE ${X.linsentakt || 22}\n` + F_AUFLOESEN), ao: programm(VOLL, F_AO), weich: programm(VOLL, F_WEICH), zeit: programm(VOLL, F_ZEIT), klein: programm(VOLL, F_KLEIN), gross: programm(VOLL, F_GROSS),
+        this.p = { auf: programm(VOLL, `#define LINSE ${X.linsentakt || 22}\n` + (X.hell ? F_AUFLOESEN.replace("HELL 6.", "HELL 1e6") : F_AUFLOESEN)), ao: programm(VOLL, F_AO), weich: programm(VOLL, F_WEICH), zeit: programm(VOLL, F_ZEIT), klein: programm(VOLL, F_KLEIN), gross: programm(VOLL, F_GROSS),
             fertig: programm(VOLL, F_FERTIG.replace('FARBE', X.farbe || 'vec3 farbe(vec3 c,vec2 q){return zurueck(c);}')) };
         const k = this.sk = X.schattenkarte || 2048; this.tS = textur(k, k, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.NEAREST); this.fS = rahmen(null, this.tS); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
         this.env = umgebung(X.umwelt); X.laden();
@@ -405,7 +405,7 @@ const Lauf = { stufe: 1, mittel: 16, letzte: 0, t: 0, wach: false, handle: 0, re
 function starte(X) {
     let verloren = false, zb = 0, zh = 0, folge = 0, vorher = 0, fest = false; const REIF = PARAM.has('n') ? +PARAM.get('n') : RUHE ? 40 : 48;
     const messen = () => {
-        const b = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight, d = Math.min(devicePixelRatio || 1, X.dichte || 1.5, 1900 / Math.max(b, h) * 1.25) * Lauf.stufe, pb = Math.max(8, Math.round(b * d)), ph = Math.max(8, Math.round(h * d));
+        const b = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight, d = Math.min(devicePixelRatio || 1, 2, Math.sqrt((X.punkte || 2.1e6) / (b * h))) * Lauf.stufe, pb = Math.max(8, Math.round(b * d)), ph = Math.max(8, Math.round(h * d));
         if (pb === zb && ph === zh) return; zb = el.width = pb; zh = el.height = ph; X.groesse(b, h); Bild.groesse(pb, ph); Lauf.reif = 0;
     };
     const takt = jetzt => {
@@ -544,7 +544,7 @@ const FSG = G_MATH + `uniform vec2 uB;` + G_GRUND + `out vec4 aus;void main(){ve
 
 // ---------------------------------------------------------------- Szene
 const Szene = {
-    umwelt: UMWELT, dichte: 1.5, ao: [.30, 1.35], linse: [0, 1, .006, 0], film: [1.25, 0, .9, .4], hof: .06, schattenkarte: 2048, vorab: true, traege: .12,
+    umwelt: UMWELT, ao: [.30, 1.35], linse: [0, 1, .006, 0], film: [1.25, 0, .9, .4], hof: .06, schattenkarte: 2048, vorab: true, traege: .12,
     farbe: `vec3 farbe(vec3 c,vec2 q){c=pow(max(c,0.),vec3(1.34));float l=dot(c,vec3(.2126,.7152,.0722));c=max(mix(vec3(l),c,1.26)*vec3(1.035,1.,.93),0.);return zurueck(c);}`,
     licht: { r: [-.62, .95, 1.0], ziel: [0, 0, 0], weit: 9, b: 5, gross: .14, maxi: 1.2, abheben: .012 },
     kam: { O: [0, 0, 9], Z: [0, 0, 0], oben: [0, 1, 0], tan: .17, n: 1, w: 60 },

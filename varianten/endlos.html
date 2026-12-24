@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<!--
+Endlos
+Idee:    Ein Fall ohne Ende: jeder Buchstabe von DKMN ist eine fein gestochene Welt, und in ihr liegt eine Tafel, auf der wieder DKMN steht.
+Technik: WebGL2 ohne Bibliothek. Fünf Welten (Platine, Stadt, Setzkasten, Maschine, Gewölbe) als gerechnete Stiche in drei Druckfarben; jede Ebene wird
+         mit ihrer eigenen Abbildung gezeichnet, nichts ist ein Bild und nichts wird je unscharf.
+Richtig: streng logarithmischer Zoom (gleiche Zeit = gleicher Faktor) um den Fixpunkt der ineinander liegenden Abbildungen, daher ohne Naht. Der Strichabstand
+         der Schraffur bleibt auf dem Bildschirm gleich: beim Näherkommen teilen sich die Linien wie im Kupferstich, der Tonwert bleibt erhalten.
+Schalter: ?ruhe  ?moment=1 (Sturz in einen Buchstaben)  2 (kurz vor der nächsten Tafel)  3 (schräger Blick in die Welt)
+-->
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#e9e4d8">
+<title>DKMN</title>
+<style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #f0ede3; overscroll-behavior: none; }
+    #buehne, #ersatz { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #buehne { touch-action: none; cursor: default; outline: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+    #buehne:focus-visible { outline: 2px solid #c8452b; outline-offset: -5px; }
+    #ersatz { display: none; }
+    .ohne-gl #buehne { display: none; }
+    .ohne-gl #ersatz { display: block; }
+    h1 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<h1>DKMN</h1>
+<canvas id="buehne" role="img" tabindex="0" aria-label="DKMN als endloser Zoom durch gestochene Welten"></canvas>
+<svg id="ersatz" role="img" aria-label="DKMN" preserveAspectRatio="xMidYMid meet" fill="#1b2440"></svg>
+<script>
+'use strict';
+// ---------------------------------------------------------------- Schalter
+const PARAM = new URLSearchParams(location.search);
+const MOMENT = PARAM.has('moment') ? (+PARAM.get('moment') || 1) : 0;
+const RUHE = PARAM.has('ruhe') || MOMENT > 0;
+const WENIG = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const el = document.getElementById('buehne');
+const klemm = (x, a, b) => x < a ? a : x > b ? b : x;
+const weich = (a, b, x) => { x = klemm((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+
+// ---------------------------------------------------------------- Buchstaben: eigene Grotesk, Versalhöhe 1, y nach unten
+const GLYPHE = {
+    D: (w, s, b) => `M0 0H${w * .46}C${w * .82} 0 ${w} .2 ${w} .5S${w * .82} 1 ${w * .46} 1H0Z` +
+        `M${s} ${b}V${1 - b}H${w * .44}C${w - s - .09} ${1 - b} ${w - s} .73 ${w - s} .5S${w - s - .09} ${b} ${w * .44} ${b}Z`,
+    K: (w, s) => {
+        const a = s * 1.24, y1 = .40, y2 = y1 + s * 1.36, o = w - a - .015;
+        const t = .36, px = o + (s - o) * (1 - t) + a * .1, py = y1 * (1 - t);
+        return `M0 0H${s}V1H0Z M${o} 0H${w - .015}L${s} ${y2}V${y1}Z M${px} ${py + .06}L${w} 1H${w - a}L${s + (px - s) * .30} ${y1 + .13}Z`;
+    },
+    M: (w, s) => {
+        const d = s * 1.12, m = w / 2, v = .80;
+        return `M0 0H${s}V1H0Z M${w - s} 0H${w}V1H${w - s}Z M0 0H${d}L${m} ${v - s * 1.35}V${v}H${m - s * .32}Z M${w} 0L${m + s * .32} ${v}H${m}V${v - s * 1.35}L${w - d} 0Z`;
+    },
+    N: (w, s) => {
+        const d = s * 1.12;
+        return `M0 0H${s}V1H0Z M${w - s} 0H${w}V1H${w - s}Z M0 0H${d}L${w} 1H${w - d}Z`;
+    }
+};
+function satz(zwei, s = .2, b = .17) {
+    const z = zwei ? [['D', 0, 0, .83], ['K', .97, 0, .87], ['M', 0, 1.2, .94], ['N', 1.08, 1.2, .76]]
+        : [['D', 0, 0, .76], ['K', .90, 0, .79], ['M', 1.79, 0, .95], ['N', 2.90, 0, .77]];
+    const q = z.map(([c, x, y, w]) => ({ c, x, y, w, pfad: GLYPHE[c](w, s, b) }));
+    return { b: Math.max(...q.map(l => l.x + l.w)), h: zwei ? 2.2 : 1, z: q };
+}
+function ersatzbild() {
+    const S = satz(innerWidth < innerHeight * .9), v = document.getElementById('ersatz');
+    v.setAttribute('viewBox', `${-.12 * S.b} ${-.3} ${S.b * 1.24} ${S.h + .6}`);
+    v.innerHTML = S.z.map(l => `<path transform="translate(${l.x} ${l.y})" d="${l.pfad}"/>`).join('');
+    document.documentElement.classList.add('ohne-gl');
+}
+
+// ---------------------------------------------------------------- WebGL
+let gl = null;
+function programm(vs, fs) {
+    const p = gl.createProgram();
+    for (const [t, q] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+        const s = gl.createShader(t); gl.shaderSource(s, '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;\n' + q); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s));
+        gl.attachShader(p, s);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p));
+    const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0;
+    for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i).name.replace('[0]', ''); u[a] = gl.getUniformLocation(p, a); }
+    return { p, u };
+}
+function textur(w, h, intern, format, typ, filter, daten = null) {
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, intern, w, h, 0, format, typ, daten);
+    for (const f of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, f, filter);
+    for (const f of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, f, gl.CLAMP_TO_EDGE);
+    return t;
+}
+const VOLL = 'void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.;gl_Position=vec4(p,0,1);}';
+
+// ---------------------------------------------------------------- Ablauf: Auflösung, Taktung, Schlaf, Kontextverlust
+const Lauf = { stufe: 1, mittel: 16, letzte: 0, t: 0, wach: false, handle: 0 };
+function starte(W) {
+    let verloren = false, zuletztB = 0, zuletztH = 0, folge = 0, vorher = 0, fest = false;
+    const holen = () => { gl = el.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' }); return gl; };
+    const messen = () => {
+        const b = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight;
+        const d = Math.min(devicePixelRatio || 1, W.dichte) * Lauf.stufe;
+        const pb = Math.max(2, Math.round(b * d)), ph = Math.max(2, Math.round(h * d));
+        if (pb === zuletztB && ph === zuletztH) return;
+        zuletztB = el.width = pb; zuletztH = el.height = ph;
+        W.groesse(b, h, d);
+    };
+    const takt = jetzt => {
+        Lauf.handle = 0;
+        if (verloren || document.hidden) { Lauf.wach = false; return; }
+        const roh = jetzt - Lauf.letzte; Lauf.letzte = jetzt;
+        const dt = klemm(roh / 1000, .001, 1 / 24);
+        if (roh < 400 && !RUHE) {
+            Lauf.mittel += (roh - Lauf.mittel) * .06; folge++;
+            if (folge === 60 && vorher) { if (Lauf.mittel > vorher * .93) { Lauf.stufe /= .82; fest = true; messen(); } vorher = 0; }
+            if (folge > 75 && !fest && Lauf.mittel > 23 && Lauf.stufe > .45) { vorher = Lauf.mittel; Lauf.stufe *= .82; folge = 0; messen(); }
+        }
+        let weiter = true;
+        if (!MOMENT) { Lauf.t += dt; weiter = W.schritt(dt, Lauf.t); }
+        W.bild(Lauf.t);
+        if (weiter && !MOMENT) Lauf.handle = requestAnimationFrame(takt); else Lauf.wach = false;
+    };
+    Lauf.wecke = () => { if (!Lauf.wach) { Lauf.wach = true; Lauf.letzte = performance.now() - 16; Lauf.handle = requestAnimationFrame(takt); } };
+    try {
+        if (!holen()) return ersatzbild();
+        W.aufbau(); messen();
+    } catch (f) { console.error(f); return ersatzbild(); }
+    addEventListener('resize', () => { messen(); Lauf.wecke(); });
+    if (window.ResizeObserver) new ResizeObserver(() => { if (!verloren) { messen(); Lauf.wecke(); } }).observe(el);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { Lauf.wach = false; Lauf.wecke(); } });
+    el.addEventListener('webglcontextlost', e => { e.preventDefault(); verloren = true; cancelAnimationFrame(Lauf.handle); Lauf.wach = false; });
+    el.addEventListener('webglcontextrestored', () => { verloren = false; zuletztB = 0; W.aufbau(); messen(); Lauf.wecke(); });
+    Lauf.wecke();
+}
+// Zeiger, mehrere Finger, Tastatur. rufe(id, x, y, art); art: 'zieh' | 'druck' | 'ende' | 'gross'
+function eingabe(rufe) {
+    const wo = e => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    const ab = new Map();
+    el.addEventListener('pointermove', e => { const [x, y] = wo(e); rufe(e.pointerId, x, y, 'zieh');
+        const s = ab.get(e.pointerId); if (s && Math.hypot(x - s[0], y - s[1]) > 12) s[2] = 1; Lauf.wecke(); });
+    el.addEventListener('pointerdown', e => { const [x, y] = wo(e); ab.set(e.pointerId, [x, y, 0, e.timeStamp]); try { el.setPointerCapture(e.pointerId); } catch (f) { /* egal */ } rufe(e.pointerId, x, y, 'druck'); Lauf.wecke(); });
+    const hoch = e => { const [x, y] = wo(e), s = ab.get(e.pointerId); ab.delete(e.pointerId);
+        if (s && !s[2] && e.type === 'pointerup' && e.timeStamp - s[3] < 450) rufe(e.pointerId, x, y, 'gross');
+        if (e.pointerType !== 'mouse') rufe(e.pointerId, x, y, 'ende'); Lauf.wecke(); };
+    el.addEventListener('pointerup', hoch); el.addEventListener('pointercancel', hoch);
+    el.addEventListener('pointerleave', e => { rufe(e.pointerId, 0, 0, 'ende'); Lauf.wecke(); });
+    for (const n of ['touchstart', 'touchmove', 'gesturestart', 'contextmenu']) el.addEventListener(n, e => e.preventDefault(), { passive: false });
+    let kx = .5, ky = .5, uhr = 0;
+    el.addEventListener('keydown', e => {
+        const s = e.shiftKey ? .06 : .025, r = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key];
+        if (r) { kx = klemm(kx + r[0], .02, .98); ky = klemm(ky + r[1] * 1.5, .02, .98); }
+        else if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault(); rufe(-1, kx * el.clientWidth, ky * el.clientHeight, r ? 'zieh' : 'gross'); Lauf.wecke();
+        clearTimeout(uhr); uhr = setTimeout(() => { rufe(-1, 0, 0, 'ende'); Lauf.wecke(); }, 1600);
+    });
+}
+
+
+// ---------------------------------------------------------------- Aufbau einer Ebene. Einheit = Versalhöhe, Ursprung = Mitte des Schriftblocks, y nach unten
+const FAKTOR = 12, STAMM = .25, WELTEN = 5;
+let LG = null;                                                     // Lage: Buchstaben, Halbmaße der Tafel, Drehung je Ebene
+function lage(zwei) {
+    const z = zwei ? [[0, 0, .90], [1.0, 0, .92], [0, 1.15, 1.02], [1.12, 1.15, .80]] : [[0, 0, .80], [.92, 0, .85], [1.86, 0, 1.02], [3.0, 0, .82]], b = zwei ? 1.92 : 3.82, h = zwei ? 2.15 : 1;
+    return { zwei, b, h, z: z.map(([x, y, w]) => ({ x: x - b / 2, y: y - h / 2, w, cx: x - b / 2 + STAMM / 2, cy: y - h / 2 + .5 })), H: zwei ? [1.13, 1.30] : [2.13, .86] };
+}
+const REIHE = [1, 3, 0, 2], ziele = new Map();
+const mod = (a, b) => ((a % b) + b) % b, zielVon = n => { if (!ziele.has(n)) ziele.set(n, REIHE[mod(n, 4)]); return ziele.get(n); }, dreh = n => LG.zwei ? 0 : (mod(n, 2) ? 1 : -1) * Math.PI / 2, welt = (n, i) => mod(n * 2 + i, WELTEN);
+// Ähnlichkeitsabbildung als komplexe Zahl plus Verschiebung: z -> a z + t
+const mal = (A, B) => [A[0] * B[0] - A[1] * B[1], A[0] * B[1] + A[1] * B[0], A[0] * B[2] - A[1] * B[3] + A[2], A[0] * B[3] + A[1] * B[2] + A[3]];
+const kind = (n, i) => { const w = dreh(n), l = LG.z[i]; return [Math.cos(w) / FAKTOR, Math.sin(w) / FAKTOR, l.cx, l.cy]; };           // Koordinaten der nächsten Ebene -> diese Ebene
+const mitte = n => { const l = LG.z[zielVon(n)]; return weichZiel && weichZiel.n === n ? [weichZiel.x, weichZiel.y] : [l.cx, l.cy]; };
+function fixpunkt(n) { let x = 0, y = 0; for (let k = n + 5; k >= n; k--) { const w = dreh(k), c = Math.cos(w) / FAKTOR, s = Math.sin(w) / FAKTOR, m = mitte(k), X = m[0] + c * x - s * y; y = m[1] + s * x + c * y; x = X; } return [x, y]; }
+let weichZiel = null, stufe = 0, bruch = 0;
+function kamera() {                                                // Ebene n -> Bild: streng logarithmisch um den Fixpunkt, Drehung und Lage des Fixpunkts gleiten
+    const X = fixpunkt(stufe), Y = fixpunkt(stufe + 1), g = bruch < 0 ? 0 : weich(0, 1, bruch), w = -dreh(stufe) * g, m = Math.pow(FAKTOR, bruch), dx = X[0] + (Y[0] - X[0]) * g, dy = X[1] + (Y[1] - X[1]) * g, a = Math.cos(w) * m, b = Math.sin(w) * m;
+    return [a, b, dx - (a * X[0] - b * X[1]), dy - (b * X[0] + a * X[1])];
+}
+
+// ---------------------------------------------------------------- Stich
+const VS = `layout(location=0)in vec2 aE;uniform vec4 uR,uA,uQ;uniform vec2 uW,uK;uniform vec2 uO;out vec2 vP,vQ;
+void main(){vec2 p=uR.xy+aE*uR.zw;vP=p-uO;vQ=vec2(uQ.x*p.x-uQ.y*p.y,uQ.y*p.x+uQ.x*p.y)+uQ.zw;vec2 s=vec2(uA.x*p.x-uA.y*p.y,uA.y*p.x+uA.x*p.y)+uA.zw;
+    float w=1.+dot(s/uW,uK);gl_Position=vec4(s/uW*vec2(1,-1),0,w);}`;
+const KOPF = `in vec2 vP,vQ;uniform vec2 uH;uniform float uBr,uSaat,uDpr;uniform int uL;out vec4 aus;float px;
+float hh(vec2 p){vec3 a=fract(vec3(p.xyx+uSaat)*.1031);a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}
+float fl(float d){return clamp(.5-d/px,0.,1.);}
+float li(float d,float w){float v=max(w,px*.95);return clamp((v*.5-abs(d))/px+.5,0.,1.)*min(1.,w/(px*.95));}
+float eins(float u,float a,float t){float x=abs(fract(u/a+.5)-.5)*a;return clamp((t*a*.5-x)/px+.5,0.,1.);}
+float sr(float u,float t){float b=log2(px*3.6*uDpr),e=floor(b),a=exp2(e+1.);return mix(eins(u,a,t),eins(u,a*2.,t),smoothstep(.2,.8,b-e));}   // Schraffur: Abstand bleibt im Bild gleich, Tonwert t
+float ka(vec2 p,vec2 b){p=abs(p)-b;return max(p.x,p.y);}
+float eb(vec2 p,vec2 a,vec2 b){vec2 d=normalize(b-a);return (p.x-a.x)*d.y-(p.y-a.y)*d.x;}                    // Abstand zur Geraden, rechts davon positiv
+const float ST=${STAMM};
+float glyphe(int i,vec2 p,float w){float box=ka(p-vec2(w*.5,.5),vec2(w*.5,.5)),st=max(box,p.x-ST),d;
+    if(i==0){float m=w*.44;vec2 e=(p-vec2(m,.5))/vec2(w-m,.5);float a=p.x<m?box:(length(e)-1.)/max(length(e/vec2(w-m,.5))/max(length(e),1e-4),1e-3);
+        float bx=.195;vec2 g=(p-vec2(m,.5))/vec2(w-m-ST*1.02,.5-bx);float n=p.x<m?max(max(ST-p.x,abs(p.y-.5)-.5+bx),-1.):(length(g)-1.)/max(length(g/vec2(w-m-ST*1.02,.5-bx))/max(length(g),1e-4),1e-3);return max(a,-n);}
+    if(i==1){float a=ST*1.30,o=w-a-.01;float l=eb(p,vec2(ST,.415),vec2(o,0.)),r=eb(p,vec2(ST,.415+ST*1.42),vec2(w-.01,0.));float arm=max(max(max(l,-r),box),ST*.5-p.x);
+        float bl=eb(p,vec2(w-a,1.),vec2(ST*.94,.30)),br=eb(p,vec2(w+.005,1.),vec2(ST*.94+a,.30));float bein=max(max(max(bl,-br),box),max(l,ST*.6-p.x));return min(st,min(arm,bein));}
+    float s2=max(box,w-ST-p.x);
+    if(i==2){float x=abs(p.x-w*.5),a=ST*1.12,m=w*.5;float l=eb(vec2(m-x,p.y),vec2(0.,0.),vec2(m-ST*.34,.80)),r=eb(vec2(m-x,p.y),vec2(a,0.),vec2(m,.80-ST*1.35));float v=max(max(-l,r),max(box,p.y-.80));return min(min(st,s2),v);}
+    float a=ST*1.12;float l=eb(p,vec2(0.,0.),vec2(w-a,1.)),r=eb(p,vec2(a,0.),vec2(w,1.));return min(min(st,s2),max(max(-l,r),box));}
+void teile(vec2 q,float g,out vec2 c,out vec2 f,out float r){vec2 m=floor(q/(2.*g));if(hh(m+91.)<.30){c=m*2.+.5;f=q-(m+.5)*2.*g;r=g;}else{c=floor(q/g);f=q-(c+.5)*g;r=g*.5;}}
+`;
+const WELT = [
+// Platine: Leiterbahnbündel, Lötaugen, Bausteine mit Beinchen
+`vec3 bild(vec2 q){vec2 c,f;float r;teile(q,.30,c,f,r);float z=hh(c),z2=hh(c+17.);vec3 T=vec3(0.,0.,.80);
+    float n=floor(z2*4.),w=n*.7854;vec2 d=vec2(cos(w),sin(w));float u=dot(f,vec2(-d.y,d.x)),g=.040;float b=li((fract(u/g+.5)-.5)*g,.015)*fl(ka(f,vec2(r)));T.x=b;
+    vec2 v=abs(abs(f)-r+.045)-0.;float va=length(vec2(abs(f.x)-r+.04,abs(f.y)-r+.04));T=mix(T,vec3(1.,0.,0.),fl(va-.030));T=mix(T,vec3(0.),fl(va-.015));
+    if(z>.40||r>.2){vec2 h=vec2(r-.085,r-.085)*(z2<.5?vec2(1.,.62):vec2(.72,1.));if(r<.2)h=vec2(r-.052)*(z2<.5?vec2(1.,.55):vec2(.55,1.));float k=ka(f,h);
+        T.x=max(T.x,sr(f.x+f.y,.70)*fl(ka(f-vec2(.022),h)));
+        float bn=.034,l=.034;vec2 af=abs(f);float bein=max(af.x-h.x-l,max(h.x-af.x,abs(fract(f.y/bn+.5)-.5)*bn-.0085))   ;bein=max(bein,af.y-h.y+.01);float b2=max(af.y-h.y-l,max(h.y-af.y,abs(fract(f.x/bn+.5)-.5)*bn-.0085));b2=max(b2,af.x-h.x+.01);bein=min(bein,b2);
+        if(r>.2||z>.72){T=mix(T,vec3(0.),fl(bein-.005));T.x=max(T.x,li(bein-.003,.004));T=mix(T,vec3(.55+.45*sr(f.y,.62),0.,0.),fl(k));T=mix(T,vec3(.25,0.,0.),li(k+.016,.005));T=mix(T,vec3(.1,1.,0.),fl(length(f+h-vec2(.045))-.014));
+            if(r>.2){float k2=ka(f,h*.42);T=mix(T,vec3(.15+sr(f.x-f.y,.30),0.,.9),fl(k2));T.x=max(T.x,li(k2,.007));}}
+        else{T=mix(T,vec3(.1,0.,0.),fl(k));float mt=z2<.5?abs(f.x)-h.x*.52:abs(f.y)-h.y*.52;T=mix(T,vec3(sr(z2<.5?f.y:f.x,.35),.95,0.),fl(max(k,mt)));T.x=max(T.x,li(k,.006));}}
+    return T;}
+vec3 rand(vec2 q,float d,vec3 T){vec2 a=abs(q)-uH;float bn=.085;float p=max(max(a.x-.13,-a.x),max(abs(fract(q.y/bn+.5)-.5)*bn-.024,a.y+.03));p=min(p,max(max(a.y-.13,-a.y),max(abs(fract(q.x/bn+.5)-.5)*bn-.024,a.x+.03)));
+    T=mix(T,vec3(0.),fl(p-.012));T.x=max(T.x,sr(q.x+q.y,.25)*fl(p));return max(T,vec3(li(p,.006),0.,0.));}`,
+// Stadt: Häuser mit Satteldach und Schlagschatten, Höfe, Alleen
+`vec3 baum(vec2 f,float r,vec3 T){float d=length(f)-r;T.x=max(T.x,sr(f.x+f.y,.65)*fl(length(f-vec2(r*.45))-r));T=mix(T,vec3(sr(length(f+vec2(r*.35)),.12+.75*smoothstep(-.6,1.,dot(f,vec2(.7))/r)),0.,1.),fl(d));T.x=max(T.x,li(d,.005));return T;}
+vec3 bild(vec2 q){vec2 c,f;float r;teile(q,.32,c,f,r);float z=hh(c),z2=hh(c+17.),z3=hh(c+41.);vec3 T=vec3(sr(q.x*.6-q.y,.13),0.,0.);float e=ka(f,vec2(r));
+    T.x=max(T.x,li(e,.004)*step(.5,fract((abs(f.x)>abs(f.y)?f.y:f.x)/.036)));
+    if(z<.14){T.z=max(T.z,.9*fl(e+.026));vec2 g=(fract(f/.10)-.5)*.10;vec2 id=floor(f/.10);if(max(abs(f.x),abs(f.y))<r-.03)T=baum(g+(vec2(hh(id+c),hh(id+c+5.))-.5)*.018,.032,T);return T;}
+    vec2 h=vec2(r-.030)*vec2(1.,z2<.5?.74:1.);if(z3<.5)h=h.yx;float hoch=.030+.05*z2,k=ka(f,h);
+    float s=1e3;for(int i=1;i<5;i++)s=min(s,ka(f-vec2(.8,1.)*hoch*float(i)*.25,h));T.x=max(T.x,sr(q.x+q.y*.55,.80)*fl(s));
+    float hof=r>.2||z>.80?ka(f,h*.45):9.;vec2 a=abs(f);float first,seite;
+    if(hof<8.){vec2 m=h*.725;vec2 v=a/h;bool lr=v.x>v.y;first=lr?a.x-m.x:a.y-m.y;float au=step(0.,first);seite=lr?(f.x*first>0.?.62:.16):(f.y*first>0.?.74:.10);
+        vec3 dach=vec3(sr(lr?f.y:f.x,seite),z3<.55?.95:.18,0.);T=mix(T,dach,fl(k));T.x=max(T.x,li(first,.006)*fl(k));T.x=max(T.x,li((a.x/h.x-a.y/h.y)*h.x*.7,.004)*fl(k)*(1.-fl(hof)));
+        T=mix(T,vec3(.10+sr(f.x+f.y,.55)*fl(ka(f+vec2(.8,1.)*hoch*-.0,h*.45)*-1.-hoch*.8),0.,.85),fl(hof));if(r>.2){vec2 g=(fract(f/.09+.5)-.5)*.09;if(max(abs(f.x)/h.x,abs(f.y)/h.y)<.36)T=baum(g,.027,T);}T.x=max(T.x,li(hof,.006));}
+    else{bool lr=h.x>h.y;first=lr?f.y:f.x;seite=first>0.?.66:.12;vec3 dach=vec3(sr(lr?f.x:f.y,seite),z3<.36||z3>.86?.95:.12,z3>.6&&z3<.86?.7:0.);T=mix(T,dach,fl(k));T.x=max(T.x,li(first,.006)*fl(k));
+        vec2 ks=f-vec2(lr?h.x*.45:h.x*.4,lr?-h.y*.4:h.y*.35);T.x=max(T.x,fl(ka(ks-vec2(.012),vec2(.016)))*.9*fl(k));T=mix(T,vec3(.05,0.,0.),fl(ka(ks,vec2(.013))));T.x=max(T.x,li(ka(ks,vec2(.013)),.004));}
+    T.x=max(T.x,li(k,.007));return T;}
+vec3 rand(vec2 q,float d,vec3 T){float g=.115;vec2 a=abs(q)-uH;vec2 f=a.y>a.x?vec2((fract(q.x/g+.5)-.5)*g,(a.y-.062)*sign(q.y)):vec2((a.x-.062)*sign(q.x),(fract(q.y/g+.5)-.5)*g);T=mix(T,vec3(0.),fl(d-.124));T.x=max(T.x,li(d-.124,.006));if(d<.12&&min(a.x,a.y)<.0)T=baum(f,.040,T);return T;}`,
+// Setzkasten: Bleilettern, dicht an dicht
+`vec3 bild(vec2 q){vec2 c,f;float r;teile(q,.31,c,f,r);float z=hh(c),z2=hh(c+17.),z3=hh(c+41.);float e=ka(f,vec2(r-.008));vec3 T=vec3(.9,0.,0.);
+    bool um=z2>.62;float bev=.022;vec2 a=abs(f);bool lr=a.x>a.y;float se=lr?(f.x>0.?.70:.22):(f.y>0.?.82:.10);
+    T=mix(T,vec3(sr(lr?f.x:f.y,se),0.,0.),fl(e));vec3 fl2=um?vec3(.42+.58*sr(f.y,.55),0.,0.):vec3(sr(f.y,.07),0.,z3<.34?.85:0.);T=mix(T,fl2,fl(e+bev));T.x=max(T.x,max(li(e,.006),li(e+bev,.004)));
+    int g=int(z*4.);float w=g==2?1.02:g==0?.80:g==1?.85:.82,m=(r-bev-.02)*1.62;vec2 p=f/m+vec2(w*.5,.5);float d=glyphe(g,p,w)*m;
+    float s=glyphe(g,p-vec2(.055),w)*m;if(!um)T.x=max(T.x,sr(f.x+f.y,.62)*fl(s));
+    vec3 far=um?vec3(0.,z3>.7?.95:0.,0.):z3>.66?vec3(sr(f.x-f.y,.25),1.,0.):vec3(.62+.38*sr(f.x,.6),0.,0.);T=mix(T,far,fl(d));T.x=max(T.x,li(d,.005)*(um?0.:1.));return T;}
+vec3 rand(vec2 q,float d,vec3 T){T=mix(T,vec3(sr(q.x+q.y,.55),0.,0.),fl(d-.11));T.x=max(T.x,max(li(d-.11,.012),li(d-.055,.005)));return T;}`,
+// Maschine: Zahnräder, Schrauben, gedrehte Flächen
+`vec3 bild(vec2 q){vec2 c,f;float r;teile(q,.31,c,f,r);float z=hh(c),z2=hh(c+17.),z3=hh(c+41.);vec3 T=vec3(sr(q.y,.30),0.,.55);float e=ka(f,vec2(r));T.x=max(T.x,li(e,.005));
+    float l=length(f),w=atan(f.y,f.x);
+    if(r>.2||z>.80){float n=r>.2?28.:16.,R=r-.035,za=clamp(cos(w*n+z*6.)*2.4,-1.,1.)*.014*(r>.2?1.3:.8);float d=l-R-za;vec2 fs=f-vec2(.030);float ls=length(fs);
+        T.x=max(T.x,sr(q.x+q.y,.80)*fl(ls-R-.012));float gl=.40+.34*cos(w*2.-1.9);T=mix(T,vec3(sr(l,gl),0.,0.),fl(d));T.x=max(T.x,li(d,.008));
+        float ri=abs(l-R*.60)-R*.20;float sp=n>20.?abs(sin(w*2.5+z*6.))*l-.030:9.;if(n>20.){float lo=max(ri,-sp);T=mix(T,vec3(.35+.65*sr(q.x+q.y,.70),0.,0.),fl(lo));T.x=max(T.x,li(lo,.006));}
+        float na=l-R*.30;T=mix(T,vec3(sr(l,.22+.2*cos(w*2.-1.9)),.95,0.),fl(na));T.x=max(T.x,li(na,.007));float bo=l-R*.13;T=mix(T,vec3(1.,0.,0.),fl(bo));return T;}
+    float R=r*.70,us=l-R*1.18;T.x=max(T.x,sr(q.x+q.y,.75)*fl(length(f-vec2(.026))-R*1.18));T=mix(T,vec3(sr(l,.10+.12*cos(w*2.-1.9)),z2<.42?.95:0.,0.),fl(us));T.x=max(T.x,li(us,.006));
+    if(z3<.55){float d=l-R;T=mix(T,vec3(sr(l,.34+.30*cos(w*2.-1.9)),0.,0.),fl(d));T.x=max(T.x,li(d,.008));float a=z*6.283;vec2 g=vec2(cos(a)*f.x+sin(a)*f.y,-sin(a)*f.x+cos(a)*f.y);float s=max(z2<.5?abs(g.y)-.014:min(abs(g.y),abs(g.x))-.012,z2<.5?l-R:l-R*.62);T=mix(T,vec3(1.,0.,0.),fl(s));}
+    else{float h=-9.;for(int i=0;i<3;i++){float a=float(i)*1.0472+z;h=max(h,abs(cos(a)*f.x+sin(a)*f.y));}float d=h-R*.86;float a=floor((w-z)/1.0472+.5);T=mix(T,vec3(sr(dot(f,vec2(cos(a*1.0472+z),sin(a*1.0472+z))),.42+.36*sin(a*1.0472+z+.7)),0.,0.),fl(d));T.x=max(T.x,li(d,.008));float o=l-R*.60;T=mix(T,vec3(sr(l,.16+.12*cos(w*2.-1.9)),0.,0.),fl(o));T.x=max(T.x,li(o,.005));T=mix(T,vec3(.9,0.,0.),fl(l-R*.22));}
+    return T;}
+vec3 rand(vec2 q,float d,vec3 T){T=mix(T,vec3(sr(q.x,.26),0.,.9),fl(d-.10));T.x=max(T.x,li(d-.10,.010));vec2 a=abs(q)-uH;float g=.30;vec2 f=a.y>a.x?vec2((fract(q.x/g+.5)-.5)*g,a.y-.05):vec2(a.x-.05,(fract(q.y/g+.5)-.5)*g);if(min(a.x,a.y)>-.02)f=a-.05;else if(max(floor((a.y>a.x?abs(q.x):abs(q.y))/g+.5)*g-(a.y>a.x?uH.x:uH.y)+.065,0.)>0.)f=vec2(1.);float l=length(f)-.026;if(d<.10){T=mix(T,vec3(sr(length(f),.2),1.,0.),fl(l));T.x=max(T.x,li(l,.006));}return T;}`,
+// Gewölbe: Kassetten, Rippen, Säulen im Grundriss
+`vec3 bild(vec2 q){vec2 c,f;float r;teile(q,.33,c,f,r);float z=hh(c),z2=hh(c+17.),z3=hh(c+41.);vec2 a=abs(f);bool lr=a.x>a.y;float m=max(a.x,a.y),e=m-r;vec3 T=vec3(sr(q.x+q.y,.12),0.,0.);
+    float se=lr?(f.x>0.?.16:.56):(f.y>0.?.10:.80);
+    if(r>.2){float u=lr?f.y:f.x,h=1.-m/r;float to=mix(se,.30,h*h);T=mix(T,vec3(sr(lr?f.x:f.y,to*(.55+.75*pow(abs(u)/max(m,.001),2.))),0.,0.),fl(e+.030));T.z=max(T.z,.75*fl(e+.03)*step(z3,.6));
+        float di=min(abs(f.x-f.y),abs(f.x+f.y))*.7071;T=mix(T,vec3(.0,.0,0.),fl(di-.012)*fl(e+.03));T.x=max(T.x,max(li(di-.012,.006),li(di,.003))*fl(e+.03));
+        float l=length(f);T=mix(T,vec3(sr(l,.25),.95,0.),fl(l-.060));T.x=max(T.x,max(li(l-.060,.008),li(l-.034,.005)));T.x=max(T.x,li(e+.030,.009));}
+    else{float t=r*.215;float k=floor((r-m)/t),v=(r-m)/t-k;if(k<4.){float sg=mod(k,2.);T=sg<.5?vec3(sr(q.x-q.y,.07),0.,0.):vec3(sr(lr?f.x:f.y,se),0.,0.);T.x=max(T.x,max(li(v*t,.006),li((1.-v)*t,.005)));}
+        if(k>=3.){T=z<.45?vec3(sr(q.x+q.y,.2),.95,0.):z<.7?vec3(.0,.0,.95):vec3(.95,0.,0.);}
+        if(k>=2.&&z2>.4){float l=length(f);T=mix(T,vec3(sr(l,.4+.3*dot(f,vec2(-9.,-12.))),0.,0.),fl(l-.045));T.x=max(T.x,li(l-.045,.007));}}
+    vec2 s=a-r;float co=length(s);T=mix(T,vec3(.0),fl(co-.050));T.x=max(T.x,li(co-.050,.006));T=mix(T,vec3(.98,0.,0.),fl(co-.033));T.x=max(T.x,0.);return T;}
+vec3 rand(vec2 q,float d,vec3 T){float k=floor(d/.034);vec2 a=abs(q)-uH;bool lr=a.x>a.y;float se=lr?(q.x>0.?.62:.18):(q.y>0.?.74:.08);if(d<.136){T=vec3(sr(lr?q.x:q.y,se*(.55+.2*k)),0.,0.);T.x=max(T.x,max(li(fract(d/.034)*.034,.006),li((1.-fract(d/.034))*.034,.006)));}return T;}`
+];
+const FUSS = `void main(){px=max(length(dFdx(vQ)),length(dFdy(vQ)));float pp=max(length(dFdx(vP)),length(dFdy(vP)));float g=glyphe(uL,vP,uBr),deck=clamp(.5-g/pp,0.,1.);if(deck<=0.)discard;
+    vec3 T;float d=ka(vQ,uH);if(d>.0)T=bild(vQ);else T=vec3(0.);
+    if(d>.0){T.x=max(T.x,sr(vQ.x+vQ.y,.86)*fl(ka(vQ-vec2(.13,.15),uH+.06)));if(d<.2)T=rand(vQ,d,T);T.x=1.-(1.-max(T.x,.10))*(1.-.56*smoothstep(.006,.034,px*uDpr));}
+    else{T.x=max(li(d+.045,.012),li(d+.072,.004));}
+    T.x=max(T.x,li(d,.014));float ka2=-g/pp*px;T.x=max(T.x,fl(ka2-max(.030,px*1.15)));                                          // kräftige Kontur um den Buchstaben
+    vec2 z=gl_FragCoord.xy/uDpr;float fa=fract(sin(dot(floor(z*1.3),vec2(12.9898,78.233)))*43758.5453);
+    vec3 pap=vec3(.885,.855,.775)*(.985+.03*fa);T=clamp(T,0.,1.)*(.965+.05*fa);
+    vec3 c=pap*mix(vec3(1.),vec3(.30,.56,.50),T.z)*mix(vec3(1.),vec3(.72,.095,.040),T.y)*mix(vec3(1.),vec3(.020,.032,.072),T.x);
+    c=mix(c*12.92,1.055*pow(max(c,1e-5),vec3(1./2.4))-.055,step(.0031308,c));aus=vec4(c,1.)*deck;}`;
+
+// ---------------------------------------------------------------- Bewegung
+let gB = 1, gH = 1, WX = 1, WY = 1, zeit = 0, tempo = 0, sturz = 0, kx = 0, ky = 0, zeigX = 0, zeigY = 0, da = 0, still = 9, zug = null, zug2 = null;
+const finger = new Map();
+function zeig(id, x, y, art) {
+    still = 0; if (art === 'gross') { sturz = 1; return; } if (art === 'ende') { finger.delete(id); if (!finger.size) da = 0; zug = null; return; }
+    const alt = finger.get(id); if (art === 'druck') finger.set(id, { x, y, d: 1 }); else if (!alt) finger.set(id, { x, y, d: 0 });
+    else { if (id === -1) tempo += -(y - alt.y) / gH * 2.2; else if (alt.d && finger.size === 1) tempo += (y - alt.y) / gH * 3.2;
+        if (finger.size > 1) { const o = [...finger.entries()].find(e => e[0] !== id)[1], a = Math.hypot(alt.x - o.x, alt.y - o.y), b = Math.hypot(x - o.x, y - o.y); if (a > 20 && b > 20) { bruch += Math.log(b / a) / Math.log(FAKTOR); } } alt.x = x; alt.y = y; }
+    zeigX = klemm(x / gB * 2 - 1, -1, 1); zeigY = klemm(y / gH * 2 - 1, -1, 1); da = 1;
+    if (Math.abs(bruch) < .30) {                                   // der Buchstabe unter dem Zeiger wird das nächste Ziel
+        const A = kamera(), X = zeigX * WX - A[2], Y = zeigY * WY - A[3], q = A[0] * A[0] + A[1] * A[1], px = (A[0] * X + A[1] * Y) / q, py = (A[0] * Y - A[1] * X) / q; let b = -1; LG.z.forEach((l, i) => { if (px > l.x - .06 && px < l.x + l.w + .06 && py > l.y - .1 && py < l.y + 1.1) b = i; });
+        if (b >= 0 && b !== zielVon(stufe)) { const m = mitte(stufe); weichZiel = { n: stufe, x: m[0], y: m[1] }; ziele.set(stufe, b); }
+    }
+}
+el.addEventListener('wheel', e => { e.preventDefault(); tempo += klemm(-e.deltaY, -160, 160) * .0040; still = 0; Lauf.wecke(); }, { passive: false });
+function schritt(dt) {
+    zeit += dt; still += dt; if (!WENIG && zeit < 1.7) { const q = zeit / 1.7; bruch = -.24 * (1 - q) ** 3; }
+    if (weichZiel) { const l = LG.z[zielVon(weichZiel.n)], g = 1 - Math.exp(-dt * 7); weichZiel.x += (l.cx - weichZiel.x) * g; weichZiel.y += (l.cy - weichZiel.y) * g; if (Math.hypot(l.cx - weichZiel.x, l.cy - weichZiel.y) < 1e-4) weichZiel = null; }
+    let v = WENIG || zeit < 1.7 ? 0 : .30 * (.05 + .95 * Math.sin(Math.PI * klemm(bruch, 0, 1)) ** 2) * weich(1.7, 5, zeit);
+    if (WENIG && Math.abs(bruch) > .001 && still > 1.5) v = bruch > .5 ? (1 - bruch) * 1.5 : -bruch * 1.5;                    // ruhige Fassung: zurück zur nächsten Tafel
+    if (sturz) { v = .16 + 1.15 * Math.sin(Math.PI * klemm(bruch, .04, .96)) ** 1.2; }
+    tempo *= Math.exp(-dt * 1.5); tempo = klemm(tempo, -2.4, 2.4); const u = Math.min(1, Math.abs(tempo) * 5); bruch += (v * (1 - u) + tempo) * dt;
+    if (bruch >= 1) { bruch -= 1; stufe++; sturz = 0; weichZiel = null; for (const k of ziele.keys()) if (k < stufe - 40) ziele.delete(k); } if (bruch < 0 && zeit > 1.7) { bruch += 1; stufe--; weichZiel = null; }
+    const g = 1 - Math.exp(-dt * 3.2), a = WENIG ? .3 : 1, n = still > 6 ? 0 : da; kx += ((n * zeigX * .13 + a * .022 * Math.sin(zeit * .27)) - kx) * g; ky += ((n * zeigY * .12 + a * .020 * Math.sin(zeit * .21 + 1)) - ky) * g;
+}
+let P = [], V, B = 2, H = 2;
+const W = {
+    dichte: 1.75,
+    aufbau() { P = WELT.map(w => programm(VS, KOPF + w + '\n' + FUSS)); V = gl.createVertexArray(); gl.bindVertexArray(V); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); },
+    groesse(b, h) {
+        const z = b < h * .9; if (!LG || LG.zwei !== z) { LG = lage(z); ziele.clear(); weichZiel = null; } gB = b; gH = h; B = el.width; H = el.height; WX = Math.max(LG.b / (z ? .82 : .80), LG.h * b / h / (z ? .56 : .40)) / 2; WY = WX * h / b; if (MOMENT) this.moment(MOMENT);
+    },
+    schritt(dt) { if (RUHE) return false; const n = Math.ceil(dt / .02); for (let i = 0; i < n; i++) schritt(dt / n); return !WENIG || still < 6 || !!sturz || Math.abs(tempo) > .001; },
+    ebene(n, A, tief) {                                            // vier Buchstaben, dann die Tafeln darin
+        const m = Math.hypot(A[0], A[1]) * gB / 2 / WX; if (m < 1.6) return;
+        LG.z.forEach((l, i) => {
+            const e = .012, R = [l.x - e, l.y - e, l.w + 2 * e, 1 + 2 * e]; let x0 = 9e9, x1 = -9e9, y0 = 9e9, y1 = -9e9; for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const x = R[0] + u * R[2], y = R[1] + v * R[3], X = A[0] * x - A[1] * y + A[2], Y = A[1] * x + A[0] * y + A[3]; x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); }
+            if (x1 < -WX * 1.25 || x0 > WX * 1.25 || y1 < -WY * 1.25 || y0 > WY * 1.25) return;
+            const w = welt(n, i), p = P[w], u = p.u, K = kind(n, i), q = K[0] * K[0] + K[1] * K[1], a = K[0] / q, b = -K[1] / q; gl.useProgram(p.p);
+            gl.uniform4f(u.uR, ...R); gl.uniform4f(u.uA, ...A); gl.uniform4f(u.uQ, a, b, -(a * K[2] - b * K[3]), -(b * K[2] + a * K[3])); gl.uniform2f(u.uW, WX, WY); gl.uniform2f(u.uK, kx, ky); gl.uniform2f(u.uO, l.x, l.y); gl.uniform2f(u.uH, ...LG.H); gl.uniform1f(u.uBr, l.w); gl.uniform1i(u.uL, i); gl.uniform1f(u.uSaat, mod(n, 20) * 3.7 + i * 11.3); gl.uniform1f(u.uDpr, B / gB);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); if (tief > 0) this.ebene(n + 1, mal(A, K), tief - 1);
+        });
+    },
+    bild() {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, B, H); gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.clearColor(.945, .932, .893, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.bindVertexArray(V);
+        const A = kamera(), K = kind(stufe - 1, zielVon(stufe - 1)), w = K[0] * K[0] + K[1] * K[1], a = K[0] / w, b = -K[1] / w; this.ebene(stufe - 1, mal(A, [a, b, -(a * K[2] - b * K[3]), -(b * K[2] + a * K[3])]), 3);
+    },
+    moment(m) { ziele.clear(); stufe = 0; bruch = [0, .36, .72, .16][m]; if (m === 2) stufe = 1; if (m === 3) { ziele.set(0, 2); kx = .13; ky = -.10; } else { kx = -.05; ky = .06; } }
+};
+if (!RUHE && !WENIG) bruch = -.24;
+starte(W);
+eingabe(zeig);
+</script>
+</body>
+</html>
