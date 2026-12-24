@@ -29,7 +29,13 @@
     button:hover { text-decoration: underline; text-underline-offset: .25em; text-decoration-thickness: 2px; }
     button:active { opacity: .6; }
     button:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
-    p { margin: 0; text-align: center; font-variant-numeric: tabular-nums; }
+    /* Der Titel in der Mitte ist zugleich die Auswahlliste: unsichtbares <select> ueber dem Text, das Geraet zeigt seine eigene Liste */
+    #mitte { position: relative; display: flex; align-items: center; justify-content: center; min-height: 48px; min-width: 0; border-radius: 6px; }
+    #stand { margin: 0; text-align: center; font-variant-numeric: tabular-nums; }
+    #stand::after { content: ''; display: inline-block; width: .42em; height: .42em; margin: 0 0 .18em .6em; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+    #wahl { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; color: #101418; background: #fff; }
+    #mitte:focus-within { outline: 2px solid currentColor; outline-offset: -4px; }
+    #mitte:hover #stand { text-decoration: underline; text-underline-offset: .25em; }
     @media (prefers-reduced-motion: reduce) { body, iframe { transition: none; } }
 </style>
 </head>
@@ -38,14 +44,14 @@
 <main id="buehne"><noscript><iframe class="da" src="varianten/quelltext.html" title="DKMN"></iframe></noscript></main>
 <nav aria-label="Varianten">
     <button type="button" id="zurueck">Zurück</button>
-    <p id="stand" aria-live="polite"></p>
+    <div id="mitte"><p id="stand" aria-live="polite"></p><select id="wahl" aria-label="Variante wählen"></select></div>
     <button type="button" id="weiter">Weiter</button>
 </nav>
 <script src="liste.js"></script>
 <script>
 (function () {
     'use strict';
-    var liste = window.VARIANTEN, buehne = document.getElementById('buehne'), stand = document.getElementById('stand');
+    var liste = window.VARIANTEN, buehne = document.getElementById('buehne'), stand = document.getElementById('stand'), wahl = document.getElementById('wahl');
     var farbe = document.querySelector('meta[name=theme-color]'), nr = 0;
 
     function hell(h) {                                   // Leuchtdichte nach WCAG
@@ -58,6 +64,7 @@
         document.documentElement.style.setProperty('--grund', v.farbe);
         document.documentElement.style.setProperty('--schrift', 1.05 / (L + .05) > (L + .05) / .058 ? '#ffffff' : '#101418');
         farbe.content = v.farbe;
+        wahl.selectedIndex = nr;
         stand.textContent = v.titel + ', ' + (nr + 1) + ' von ' + liste.length;
         // immer ein neuer Rahmen: gibt die Grafik der alten Variante frei und fuellt den Browserverlauf nicht
         f.title = v.titel; f.allow = 'autoplay'; f.src = 'varianten/' + v.id + '.html';
@@ -70,6 +77,8 @@
     }
     function ausAdresse() { var id = location.hash.slice(1); return Math.max(0, liste.findIndex(function (v) { return v.id === id; })); }
     function taste(e) { if (e.key === 'PageDown') { e.preventDefault(); zeige(nr + 1); } else if (e.key === 'PageUp') { e.preventDefault(); zeige(nr - 1); } }
+    liste.forEach(function (v, i) { wahl.add(new Option((i + 1) + '  ' + v.titel, v.id)); });
+    wahl.addEventListener('change', function () { zeige(wahl.selectedIndex); });
     document.getElementById('weiter').addEventListener('click', function () { zeige(nr + 1); });
     document.getElementById('zurueck').addEventListener('click', function () { zeige(nr - 1); });
     addEventListener('keydown', taste);
