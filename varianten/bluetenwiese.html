@@ -125,7 +125,7 @@ function starte(W, attr) {
         const pb = Math.max(2, Math.round(b * d)), ph = Math.max(2, Math.round(h * d));
         if (pb === zuletztB && ph === zuletztH) return;
         zuletztB = el.width = pb; zuletztH = el.height = ph;
-        W.groesse(b, h, d, pb, ph);
+        if (W.groesse(b, h, d, pb, ph) && MOMENT) { lose.length = 0; W.moment(MOMENT); }
     };
     const takt = jetzt => {
         Lauf.handle = 0;
@@ -145,7 +145,7 @@ function starte(W, attr) {
         if (weiter && !MOMENT) Lauf.handle = requestAnimationFrame(takt); else Lauf.wach = false;
     };
     Lauf.wecke = () => { if (!Lauf.wach) { Lauf.wach = true; Lauf.letzte = performance.now() - 16; Lauf.handle = requestAnimationFrame(takt); } };
-    const vorbereiten = () => { W.aufbau(); messen(); if (MOMENT) W.moment(MOMENT); else if (RUHE || WENIG) W.ruhe && W.ruhe(); };
+    const vorbereiten = () => { W.aufbau(); messen(); };
     try { if (!holen()) return ersatzbild(); vorbereiten(); } catch (f) { console.error(f); return ersatzbild(); }
     addEventListener('resize', () => { if (!verloren) { messen(); Lauf.wecke(); } });
     if (window.ResizeObserver) new ResizeObserver(() => { if (!verloren) { messen(); Lauf.wecke(); } }).observe(el);
@@ -386,7 +386,7 @@ const W = {
         if (neu) { if (K) for (const a of K.art) gl.deleteBuffer(a.b); saeen(); for (const a of K.art) { a.b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, a.b); gl.bufferData(gl.ARRAY_BUFFER, a.d, gl.STATIC_DRAW); } for (let i = 0; i < 40; i++) wehen(1 / 40, i / 40); treiben(.016, 0); }
         const S = satz(z), v = (z ? .84 * b : Math.min(.80 * b, 1.42 * h)) / S.b, o = 1 - 2 * (sicht.mitte - S.h * v / 2 / h), u = 1 - 2 * (sicht.mitte + S.h * v / 2 / h);
         const to = treffe(sicht.k0, 0, o, KRONE)[1], tu = treffe(sicht.k0, 0, u, KRONE)[1], w = q => wirf(sicht.k0, [0, KRONE, q])[2]; sicht.F = [w(tu) - .5, w(to) + .8, .20, .055];
-        for (const n of ['ms', 'b', 'c']) if (A[n]) A[n].weg(); A.ms = glattziel(pb, ph); A.b = ziel(pb, ph, true); A.c = ziel(Math.max(2, pb >> 1), Math.max(2, ph >> 1), true);
+        for (const n of ['ms', 'b', 'c']) if (A[n]) A[n].weg(); A.ms = glattziel(pb, ph); A.b = ziel(pb, ph, true); A.c = ziel(Math.max(2, pb >> 1), Math.max(2, ph >> 1), true); return neu;
     },
     schritt(dt, t) {
         for (const [i, f] of finger) { const g = 1 - Math.exp(-dt * 12), ox = f.x, oz = f.z; f.x += (f.zx - f.x) * g; f.z += (f.zz - f.z) * g; f.vx = klemm((f.x - ox) / dt, -14, 14); f.vz = klemm((f.z - oz) / dt, -14, 14); f.still += dt; f.k += ((f.weg || f.still > 1.6 ? 0 : 1) - f.k) * (1 - Math.exp(-dt * 6));

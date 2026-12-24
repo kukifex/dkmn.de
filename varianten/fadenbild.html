@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<!--
+Titel:   Fadenbild
+Idee:    Vier Holzreifen an einer sonnigen weißen Wand, jeder mit 240 Stiften und einem einzigen schwarzen Faden, rund tausendmal gerade gespannt; allein die Dichte der Geraden ergibt DKMN.
+Technik: WebGL2 ohne Bibliothek. Der Fadenweg wird beim Laden gerechnet (gieriges Verfahren: von Stift zu Stift stets die Gerade, die dem Bild am meisten nützt). Die Fäden
+         liegen als aufsummierte Dichte in einer Textur, nur schwingende werden je Bild neu gezeichnet; Reifen, Stifte, Wand und Schatten entstehen räumlich im Shader.
+Richtig: jeder Reifen ist ein durchgehender Faden; angezupfte Fäden schwingen in ihren Eigenformen, Grundton umgekehrt zur Länge, Obertöne klingen schneller ab;
+         die Schatten der Fäden liegen um den Abstand zur Wand versetzt und werden mit ihm weicher.
+Schalter: ?ruhe  ?moment=1 (Fäden angezupft)  2 (wird neu gewickelt)  3 (kräftiger Schlag)
+-->
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#9a9998">
+<title>DKMN</title>
+<style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #d8d3ca; overscroll-behavior: none; }
+    #buehne, #ersatz { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #buehne { opacity: 0; transition: opacity .6s; touch-action: none; cursor: default; outline: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+    .bereit #buehne { opacity: 1; }
+    #buehne:focus-visible { outline: 2px solid #6b4a2c; outline-offset: -5px; }
+    h1 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<h1>DKMN</h1>
+<svg id="ersatz" role="img" aria-label="DKMN" preserveAspectRatio="xMidYMid meet" fill="#2a2724"></svg>
+<canvas id="buehne" role="img" tabindex="0" aria-label="DKMN aus gespannten schwarzen Fäden"></canvas>
+<script>
+'use strict';
+// ---------------------------------------------------------------- Schalter
+const PARAM = new URLSearchParams(location.search);
+const MOMENT = PARAM.has('moment') ? (+PARAM.get('moment') || 1) : 0;
+const RUHE = PARAM.has('ruhe') || MOMENT > 0;
+const WENIG = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const el = document.getElementById('buehne');
+const klemm = (x, a, b) => x < a ? a : x > b ? b : x;
+
+// ---------------------------------------------------------------- Buchstaben: eigene Grotesk, Versalhöhe 1, y nach unten; s = Stammstärke, b = Balkenstärke, w = Breite
+const GLYPHE = {
+    D: (w, s, b) => `M0 0H${w * .46}C${w * .82} 0 ${w} .2 ${w} .5S${w * .82} 1 ${w * .46} 1H0Z` +
+        `M${s} ${b}V${1 - b}H${w * .44}C${w - s - .09} ${1 - b} ${w - s} .73 ${w - s} .5S${w - s - .09} ${b} ${w * .44} ${b}Z`,
+    K: (w, s) => {
+        const a = s * 1.24, y1 = .40, y2 = y1 + s * 1.36, o = w - a - .015;      // oberer Arm trifft den Stamm zwischen y1 und y2
+        const t = .36, px = o + (s - o) * (1 - t) + a * .1, py = y1 * (1 - t);   // Ansatz des Beins auf dem Arm
+        return `M0 0H${s}V1H0Z M${o} 0H${w - .015}L${s} ${y2}V${y1}Z M${px} ${py + .06}L${w} 1H${w - a}L${s + (px - s) * .30} ${y1 + .13}Z`;
+    },
+    M: (w, s) => {
+        const d = s * 1.12, m = w / 2, v = .80;
+        return `M0 0H${s}V1H0Z M${w - s} 0H${w}V1H${w - s}Z M0 0H${d}L${m} ${v - s * 1.35}V${v}H${m - s * .32}Z M${w} 0L${m + s * .32} ${v}H${m}V${v - s * 1.35}L${w - d} 0Z`;
+    },
+    N: (w, s) => {
+        const d = s * 1.12;
+        return `M0 0H${s}V1H0Z M${w - s} 0H${w}V1H${w - s}Z M0 0H${d}L${w} 1H${w - d}Z`;
+    }
+};
+const SATZ = [['D', .90], ['K', .88], ['M', 1.02], ['N', .84]].map(([c, w]) => ({ c, w, pfad: GLYPHE[c](w, .215, .185) }));
+const ABST = 2.34, KEGEL = 1.27;                                    // Abstand der Reifen (Radius 1), Versalhöhe im Reifen
+const orte = zwei => zwei ? [[-.5, .5], [.5, .5], [-.5, -.5], [.5, -.5]].map(p => p.map(v => v * ABST)) : [-1.5, -.5, .5, 1.5].map(x => [x * ABST, 0]);
+function ersatzbild() {                                             // sofort sichtbar und zugleich Ersatz ohne WebGL
+    const zwei = innerWidth < innerHeight * .9, O = orte(zwei), v = document.getElementById('ersatz'), b = zwei ? 5 : 10, h = zwei ? 5 : 3;
+    v.setAttribute('viewBox', `${-b / 2} ${-h / 2} ${b} ${h}`);
+    v.innerHTML = SATZ.map((l, i) => `<circle cx="${O[i][0]}" cy="${-O[i][1]}" r="1.04" fill="none" stroke="#a9825a" stroke-width=".075"/><path transform="translate(${O[i][0] - l.w * KEGEL / 2} ${-O[i][1] - KEGEL / 2}) scale(${KEGEL})" d="${l.pfad}"/>`).join('');
+}
+
+// ---------------------------------------------------------------- Fadenweg: gieriges Verfahren je Reifen
+const STIFTE = 240, RASTER = 200, DICKE = .0019, STIFTR = 1.0375;
+const LAENGE = { D: 900, K: 720, M: 1150, N: 860 };                 // Zahl der Geraden: genug für Schwarz, wenig genug, dass man jeden Faden sieht
+const stift = i => { const w = i / STIFTE * 2 * Math.PI; return [Math.cos(w) * STIFTR, Math.sin(w) * STIFTR]; };
+const wege = [];                                                    // je Reifen die Folge der Stifte
+function wickle() {
+    const G = RASTER, anf = new Int32Array(STIFTE * STIFTE + 1), len = new Uint16Array(STIFTE * STIFTE), zellen = new Uint16Array(4.4e6); let n = 0;
+    for (let a = 0; a < STIFTE; a++) for (let b = a + 1; b < STIFTE; b++) {   // Zellen jeder möglichen Geraden
+        const p = stift(a), q = stift(b), L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < .30) continue;
+        const m = Math.ceil(L * G / 2), k = a * STIFTE + b; anf[k] = n; let c = 0;
+        for (let i = 0; i < m; i++) { const t = (i + .5) / m, x = Math.floor((p[0] + (q[0] - p[0]) * t + 1) * G / 2), y = Math.floor((p[1] + (q[1] - p[1]) * t + 1) * G / 2); if (x < 0 || y < 0 || x >= G || y >= G) continue; zellen[n + c++] = y * G + x; }
+        len[k] = c; n += c;
+    }
+    for (const l of SATZ) {
+        const rund = l.c === 'D', c = document.createElement('canvas'); c.width = c.height = G * 4; const g = c.getContext('2d', { willReadFrequently: true }), s = KEGEL * G * 2;
+        g.setTransform(s, 0, 0, s, G * 2 - l.w * s / 2, G * 2 - s / 2); g.fill(new Path2D(l.pfad), 'nonzero');
+        const p = g.getImageData(0, 0, G * 4, G * 4).data, r = new Float32Array(G * G), al = DICKE * G / 2;
+        for (let y = 0; y < G * 4; y++) for (let x = 0; x < G * 4; x++) r[(G - 1 - (y >> 2)) * G + (x >> 2)] += p[(y * G * 4 + x) * 4 + 3] / 4080;
+        // gewünschte Dichte im Buchstaben, Strafe daneben; der Bogen des D braucht mehr, weil ihn nur kurze Stücke von Tangenten treffen
+        const innen = r.map(v => v > .5 ? 1 : 0); for (let i = 0; i < r.length; i++) r[i] = r[i] * 7.2 * (rund ? 1.05 + .55 * klemm(i % G / G * 2 - .92, 0, .6) : 1) - (rund ? 1.55 : 1.75);
+        const weg = [60], benutzt = new Uint8Array(STIFTE * STIFTE); let hier = 60;
+        for (let i = 0; i < LAENGE[l.c]; i++) {
+            let best = -1, wert = .10;
+            for (let j = 0; j < STIFTE; j++) {
+                const a = Math.min(hier, j), b = Math.max(hier, j), k = a * STIFTE + b, m = len[k]; if (!m || benutzt[k]) continue;
+                let u = 0; for (let e = anf[k], z = e + m; e < z; e++) u += r[zellen[e]]; u /= m + 24; if (u > wert) { wert = u; best = j; }
+            }
+            if (best < 0) break; const k = Math.min(hier, best) * STIFTE + Math.max(hier, best); benutzt[k] = 1;
+            for (let e = anf[k], z = e + len[k]; e < z; e++) { const q = zellen[e]; r[q] -= innen[q] ? al : al * (rund ? .74 : .95); }
+            weg.push(best); hier = best;
+        }
+        wege.push(weg);
+    }
+}
+
+// ---------------------------------------------------------------- WebGL
+let gl = null;
+function programm(vs, fs) {
+    const p = gl.createProgram();
+    for (const [t, q] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+        const s = gl.createShader(t); gl.shaderSource(s, '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;\n' + q); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s));
+        gl.attachShader(p, s);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p));
+    const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0;
+    for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i).name.replace('[0]', ''); u[a] = gl.getUniformLocation(p, a); }
+    return { p, u };
+}
+const VOLL = 'void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.;gl_Position=vec4(p,0,1);}';   // ein Dreieck über das ganze Bild
+
+// ---------------------------------------------------------------- Ablauf: Auflösung, Taktung, Schlaf, Kontextverlust
+const Lauf = { stufe: 1, mittel: 16, letzte: 0, t: 0, wach: false, handle: 0, wecke: () => { /* noch nicht bereit */ } };
+function starte(W) {
+    let verloren = false, zuletztB = 0, zuletztH = 0, folge = 0, vorher = 0, fest = false, gang = 2, sichtbar = false;
+    const messen = () => {
+        const b = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight, d = klemm(devicePixelRatio || 1, 1.4, 1.8) * Lauf.stufe;   // mindestens 1,4-fach: glättet die Kanten
+        const pb = Math.max(2, Math.round(b * d)), ph = Math.max(2, Math.round(h * d));
+        if (pb === zuletztB && ph === zuletztH) return;
+        zuletztB = el.width = pb; zuletztH = el.height = ph; W.groesse(b, h);
+    };
+    const takt = jetzt => {
+        Lauf.handle = 0;
+        if (verloren || document.hidden) { Lauf.wach = false; return; }
+        const roh = jetzt - Lauf.letzte;
+        if (gang === 1 && roh < 27) { Lauf.handle = requestAnimationFrame(takt); return; }   // ruhige Zeit: halbe Bildrate
+        Lauf.letzte = jetzt; const dt = klemm(roh / 1000, .001, 1 / 24);
+        if (roh < 400 && !RUHE && (gang === 2 || roh > 45)) {     // Bildzeit messen; dauerhaft zu langsam -> eine Stufe weniger Auflösung
+            Lauf.mittel += (roh - Lauf.mittel) * .06; folge++;
+            if (folge === 60 && vorher) { if (Lauf.mittel > vorher * .93) { Lauf.stufe /= .82; fest = true; messen(); } vorher = 0; }
+            if (folge > 75 && !fest && Lauf.mittel > 23 && Lauf.stufe > .5) { vorher = Lauf.mittel; Lauf.stufe *= .82; folge = 0; messen(); }
+        }
+        if (!MOMENT) { Lauf.t += dt; gang = +W.schritt(dt, Lauf.t); }
+        W.bild(Lauf.t);
+        if (!sichtbar) { sichtbar = true; document.documentElement.classList.add('bereit'); }
+        if (gang && !MOMENT) Lauf.handle = requestAnimationFrame(takt); else Lauf.wach = false;
+    };
+    try {
+        gl = el.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+        if (!gl) return;
+        W.aufbau(); messen();
+    } catch (f) { console.error(f); gl = null; return; }
+    Lauf.wecke = () => { gang = 2; if (!Lauf.wach) { Lauf.wach = true; Lauf.letzte = performance.now() - 16; Lauf.handle = requestAnimationFrame(takt); } };
+    const neu = () => { if (!verloren) { messen(); Lauf.wecke(); } };
+    addEventListener('resize', neu); if (window.ResizeObserver) new ResizeObserver(neu).observe(el);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { Lauf.wach = false; Lauf.wecke(); } });
+    el.addEventListener('webglcontextlost', e => { e.preventDefault(); verloren = true; cancelAnimationFrame(Lauf.handle); Lauf.wach = false; });
+    el.addEventListener('webglcontextrestored', () => { verloren = false; zuletztB = 0; W.aufbau(); messen(); Lauf.wecke(); });
+    Lauf.wecke();
+}
+// Zeiger, mehrere Finger, Tastatur. rufe(id, x, y, art) mit x, y in CSS-Pixeln; art: 'zieh' | 'ende' | 'gross'
+function eingabe(rufe) {
+    const wo = e => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }, ab = new Map();
+    el.addEventListener('pointermove', e => { const [x, y] = wo(e); rufe(e.pointerId, x, y, 'zieh'); const s = ab.get(e.pointerId); if (s && Math.hypot(x - s[0], y - s[1]) > 12) s[2] = 1; Lauf.wecke(); });
+    el.addEventListener('pointerdown', e => { const [x, y] = wo(e); ab.set(e.pointerId, [x, y, 0, e.timeStamp]); try { el.setPointerCapture(e.pointerId); } catch (f) { /* egal */ } if (e.pointerType !== 'mouse') rufe(e.pointerId, 0, 0, 'ende'); rufe(e.pointerId, x, y, 'zieh'); Lauf.wecke(); });
+    const hoch = e => { const [x, y] = wo(e), s = ab.get(e.pointerId); ab.delete(e.pointerId);
+        if (s && !s[2] && e.type === 'pointerup' && e.timeStamp - s[3] < 450) rufe(e.pointerId, x, y, 'gross');
+        if (e.pointerType !== 'mouse') rufe(e.pointerId, x, y, 'ende'); Lauf.wecke(); };
+    el.addEventListener('pointerup', hoch); el.addEventListener('pointercancel', hoch);
+    el.addEventListener('pointerleave', e => { rufe(e.pointerId, 0, 0, 'ende'); Lauf.wecke(); });
+    for (const n of ['touchstart', 'touchmove', 'gesturestart', 'contextmenu']) el.addEventListener(n, e => e.preventDefault(), { passive: false });
+    let kx = .5, ky = .5, uhr = 0;
+    el.addEventListener('keydown', e => {
+        const s = e.shiftKey ? .06 : .02, r = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key];
+        if (r) { kx = klemm(kx + r[0], .02, .98); ky = klemm(ky + r[1] * 1.5, .02, .98); }
+        else if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault(); rufe(-1, kx * el.clientWidth, ky * el.clientHeight, r ? 'zieh' : 'gross'); Lauf.wecke();
+        clearTimeout(uhr); uhr = setTimeout(() => { rufe(-1, 0, 0, 'ende'); Lauf.wecke(); }, 900);
+    });
+}
+
+// ---------------------------------------------------------------- Raum und Fäden
+let saat = 5; const zufall = () => { saat = saat * 16807 % 2147483647; return saat / 2147483647; };
+const kreuz = (a, c) => [a[1] * c[2] - a[2] * c[1], a[2] * c[0] - a[0] * c[2], a[0] * c[1] - a[1] * c[0]], punkt = (a, c) => a[0] * c[0] + a[1] * c[1] + a[2] * c[2], norm = a => { const l = Math.hypot(...a); return a.map(v => v / l); };
+const HF = .235, MODEN = 4;                                          // Abstand der Fadenebene von der Wand; Zahl der Eigenformen
+let K = null, O = [], F = null, N = 0, sicht = 0;                    // Kamera, Reifenmitten, Fäden [x0, y0, x1, y1], Anzahl, davon gewickelt
+function kamera(gier, nick, dist, T) { const F = [-Math.sin(gier) * Math.cos(nick), -Math.sin(nick), -Math.cos(gier) * Math.cos(nick)], R = norm(kreuz(F, [0, 1, 0])), U = kreuz(R, F); return { O: T.map((v, i) => v - F[i] * dist), F, R, U }; }
+function einrichten(b, h) {
+    const zwei = b < h * .9, f = b / h; O = orte(zwei); const ex = (zwei ? .5 : 1.5) * ABST + 1.08, ey = (zwei ? .5 : 0) * ABST + 1.08;
+    K = { f, tan: .27, gier: zwei ? .11 : .18, nick: zwei ? .05 : .055, T: [0, 0, 0], dist: 12, b, h, zwei, ex, ey };
+    for (let i = 0; i < 24; i++) {                                  // Abstand und Zielpunkt, bis die Reifen sitzen
+        const k = kamera(K.gier, K.nick, K.dist, K.T); let x0 = 9, x1 = -9, y0 = 9, y1 = -9;
+        for (const [x, y] of [[-ex, -ey], [ex, -ey], [-ex, ey], [ex, ey]]) { const d = [x - k.O[0], y - k.O[1], .1 - k.O[2]], t = punkt(d, k.F), u = punkt(d, k.R) / (t * K.tan * f), v = punkt(d, k.U) / (t * K.tan); x0 = Math.min(x0, u); x1 = Math.max(x1, u); y0 = Math.min(y0, v); y1 = Math.max(y1, v); }
+        K.dist *= Math.max((x1 - x0) / 2 / (zwei ? .92 : .91), (y1 - y0) / 2 / .84); K.T[0] += (x0 + x1) / 2 * K.dist * K.tan * f; K.T[1] += (y0 + y1) / 2 * K.dist * K.tan;
+    }
+    const d = [];                                                   // alle vier Reifen werden gleichzeitig fertig
+    wege.forEach((w, r) => { for (let i = 0; i + 1 < w.length; i++) { const p = stift(w[i]), q = stift(w[i + 1]); d.push([i / w.length, p[0] + O[r][0], p[1] + O[r][1], q[0] + O[r][0], q[1] + O[r][1]]); } });
+    d.sort((a, b) => a[0] - b[0]); N = d.length; F = new Float32Array(d.flatMap(e => e.slice(1)));
+}
+const aktiv = new Map(), hand = new Map();                          // schwingende Fäden: Auslenkung und Geschwindigkeit je Eigenform
+function zupfe(i, s, A) {                                            // Stoß an der Stelle s, A = Ausschlag mit Vorzeichen
+    if (i >= sicht) return; let Z = aktiv.get(i); if (!Z) { if (aktiv.size > 2400) return; const L = Math.hypot(F[i * 4 + 2] - F[i * 4], F[i * 4 + 3] - F[i * 4 + 1]); aktiv.set(i, Z = { x: new Float32Array(MODEN), v: new Float32Array(MODEN), om: klemm(34 / L, 14, 60), L }); }
+    s = klemm(s, .06, .94); A = klemm(A, -.17, .17) * Math.min(1, Z.L); const g = 1 / Math.max(.25, Math.PI * Math.PI * s * (1 - s) / 2);
+    for (let n = 1; n <= MODEN; n++) Z.v[n - 1] += A * g * Math.sin(n * Math.PI * s) / (n * n) * Z.om * n;
+}
+function wandpunkt(x, y) { const k = K.jetzt || kamera(K.gier, K.nick, K.dist, K.T), u = (x / K.b * 2 - 1) * K.tan * K.f, v = (1 - y / K.h * 2) * K.tan, d = [0, 1, 2].map(i => k.F[i] + k.R[i] * u + k.U[i] * v), t = (HF - k.O[2]) / d[2]; return [k.O[0] + d[0] * t, k.O[1] + d[1] * t]; }
+function streiche(p, q) {                                            // die Hand läuft von p nach q: jeder gekreuzte Faden wird mitgenommen
+    const dx = q[0] - p[0], dy = q[1] - p[1], w = Math.hypot(dx, dy); if (w < 1e-4) return;
+    for (let i = 0; i < sicht; i++) {
+        const o = i * 4, ax = F[o], ay = F[o + 1], bx = F[o + 2] - ax, by = F[o + 3] - ay, D = dx * by - dy * bx; if (Math.abs(D) < 1e-9) continue;
+        const t = ((ax - p[0]) * by - (ay - p[1]) * bx) / D; if (t < 0 || t > 1) continue; const s = ((ax - p[0]) * dy - (ay - p[1]) * dx) / D; if (s < 0 || s > 1) continue;
+        const L = Math.hypot(bx, by); zupfe(i, s, (dx * -by + dy * bx) / (w * L) * (.045 + Math.min(.12, w * .6)));
+    }
+}
+function schlag(x, y, r, k) { for (let i = 0; i < sicht; i++) { const o = i * 4, bx = F[o + 2] - F[o], by = F[o + 3] - F[o + 1], L = Math.hypot(bx, by), s = ((x - F[o]) * bx + (y - F[o + 1]) * by) / (L * L); if (s < 0 || s > 1) continue; const e = ((x - F[o]) * -by + (y - F[o + 1]) * bx) / L; if (Math.abs(e) < r) zupfe(i, s, -Math.sign(e || 1) * k * (1 - Math.abs(e) / r * .6)); } }
+function zeig(id, x, y, art) {
+    if (!K) return; if (art === 'ende') { hand.delete(id); return; } const q = wandpunkt(x, y);
+    if (art === 'gross') { if (id === -1) { if (!wickeln) wickeln = { art: -1 }; } else schlag(q[0], q[1], .24, .16); return; }
+    const p = hand.get(id); if (p) streiche(p, q); hand.set(id, q);
+}
+let wickeln = null, pause = 2.2, neuBauen = true;                    // Auf- und Abwickeln
+function schritt(dt) {
+    if (wickeln) {
+        if (wickeln.art < 0) { sicht = Math.max(0, Math.floor(sicht - dt * N / 1.7 - 1)); aktiv.clear(); if (!sicht) wickeln.art = 1; }
+        else { const alt = sicht, v = .10 + .90 * Math.min(1, (N - sicht) / N * 5); sicht = Math.min(N, Math.ceil(sicht + dt * N / 4.2 * v + 1)); for (let i = Math.max(alt, sicht - 60); i < sicht; i += 2) zupfe(i, .5, .03 * (i & 2 ? 1 : -1)); if (sicht >= N) { wickeln = null; neuBauen = true; } }
+    }
+    for (const [i, Z] of aktiv) {
+        let e = 0; for (let n = 0; n < MODEN; n++) { const w = Z.om * (n + 1), c = Math.cos(w * dt), s = Math.sin(w * dt), d = Math.exp(-dt * (1.25 + .9 * n)), x = Z.x[n], v = Z.v[n]; Z.x[n] = d * (x * c + v / w * s); Z.v[n] = d * (v * c - x * w * s); e += Math.abs(Z.x[n]) + Math.abs(Z.v[n]) / w; }
+        if (e < .0012 || i >= sicht) aktiv.delete(i);
+    }
+    if (!RUHE && !WENIG && !wickeln && !hand.size && (pause -= dt) < 0) { const o = O[Math.floor(zufall() * 4)], a = zufall() * 6.283, r = .5 * Math.sqrt(zufall()); schlag(o[0] + r * Math.cos(a), o[1] + r * Math.sin(a), .10, .030); pause = 2.5 + zufall() * 4; }   // ein Luftzug
+    return wickeln || aktiv.size ? 2 : RUHE || WENIG ? 0 : 1;
+}
+
+// ---------------------------------------------------------------- Bild
+const VSL = `layout(location=0)in vec4 aL;layout(location=1)in vec4 aM;uniform vec4 uRg;uniform vec3 uP;uniform float uSeg;out float vQ;
+void main(){float s=float(gl_VertexID>>1)/uSeg,q=float(gl_VertexID&1)*2.-1.;vec2 d=aL.zw-aL.xy,n=normalize(vec2(-d.y,d.x));float y=uSeg>1.5?aM.x*sin(3.14159*s)+aM.y*sin(6.28318*s)+aM.z*sin(9.42478*s)+aM.w*sin(12.56637*s):0.;
+    vec2 p=aL.xy+d*s+n*(y+q*uP.y);vQ=q;gl_Position=vec4((p-uRg.xy)/uRg.zw*2.-1.,0.,1.);}`;
+const FSL = `in float vQ;uniform vec3 uP;out vec4 aus;void main(){aus=vec4(uP.z*(1.-abs(vQ)));}`;
+const FSB = `uniform sampler2D uD;uniform vec4 uRg;uniform vec3 uO,uR,uU,uFw,uL;uniform vec2 uK,uB,uC[4];uniform vec4 uS;out vec4 aus;
+const float RM=${STIFTR},PN=${STIFTE}.;
+float zu(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x);}
+float rau(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(zu(i),zu(i+vec2(1.,0.)),f.x),mix(zu(i+vec2(0.,1.)),zu(i+vec2(1.,1.)),f.x),f.y);}
+vec2 nah(vec2 p){vec2 b=p-uC[0];for(int i=1;i<4;i++){vec2 d=p-uC[i];if(dot(d,d)<dot(b,b))b=d;}return b;}
+float reif(vec3 p){vec2 c=nah(p.xy);float r=length(c);vec2 q=abs(vec2(r-RM,p.z-.104))-vec2(.0375,.096)+.014;return length(max(q,0.))+min(max(q.x,q.y),0.)-.014;}
+float nagel(vec3 p){vec2 c=nah(p.xy);float r=length(c),a=atan(c.y,c.x)*PN/6.283185;a=(fract(a+.5)-.5)*6.283185/PN;vec2 k=vec2(r*cos(a)-RM,r*sin(a));float l=length(k);float s=max(l-.0062,p.z-.262),h=max(l-.0108,abs(p.z-.262)-.0035);return min(s,h);}
+float dichte(vec2 p,float l){vec2 u=(p-uRg.xy)/uRg.zw;if(u.x<0.||u.y<0.||u.x>1.||u.y>1.)return 0.;return max(0.,textureLod(uD,u,l).r);}
+// Sonne durch ein hohes Fenster: schräges Feld mit weichem Rand und Sprossen
+float sonne(vec2 p){float u=(p.x+p.y*.55)*uS.z-uS.x,w=(p.y-p.x*.10)*uS.z;float f=smoothstep(-5.6,-4.7,u)*smoothstep(5.0,4.1,u)*smoothstep(-2.75,-2.15,w)*smoothstep(3.6,2.9,w);return f*(1.-.62*smoothstep(.20,.03,abs(u-1.55)))*(1.-.62*smoothstep(.18,.03,abs(w-1.75)));}
+vec3 himmel(vec3 n){return mix(vec3(.30,.285,.265),vec3(.51,.56,.625),.5+.5*n.y)+vec3(.05,.04,.03)*n.z;}
+void main(){vec2 s=gl_FragCoord.xy/uB*2.-1.;vec3 d=normalize(uFw+uR*s.x*uK.x+uU*s.y*uK.y),v=-d;const vec3 SO=vec3(1.,.915,.79)*2.15;
+    float tw=-uO.z/d.z,px=tw*uK.y*2./uB.y;vec3 p=uO+d*tw,c;float t=(.268-uO.z)/d.z;vec3 q=uO+d*(t+tw)*.5;bool ring=false,stiftda=false;
+    if(abs(length(nah(q.xy))-RM)<.24){for(int i=0;i<46;i++){vec3 h=uO+d*t;float a=reif(h),b=h.z>.19?nagel(h):1.;float m=min(a,b);if(m<.0009){ring=true;stiftda=b<a;break;}t+=m*.92;if(t>tw)break;}}
+    if(ring){p=uO+d*t;vec2 e=vec2(.0016,0.);vec3 n;if(stiftda)n=vec3(nagel(p+e.xyy)-nagel(p-e.xyy),nagel(p+e.yxy)-nagel(p-e.yxy),nagel(p+e.yyx)-nagel(p-e.yyx));else n=vec3(reif(p+e.xyy)-reif(p-e.xyy),reif(p+e.yxy)-reif(p-e.yxy),reif(p+e.yyx)-reif(p-e.yyx));n=normalize(n);
+        float so=sonne(p.xy),sch=1.;for(int i=1;i<7;i++){vec3 h=p+n*.004+uL*float(i)*.022;sch=min(sch,smoothstep(-.004,.012,min(reif(h),h.z>.19?nagel(h):1.)/float(i)*2.));}
+        sch*=exp(-1.4*dichte(p.xy+uL.xy/uL.z*max(0.,${HF}-p.z),1.2));
+        float nl=max(dot(n,uL),0.);vec3 h=normalize(uL+v);float nh=max(dot(n,h),0.);
+        if(stiftda){vec3 r=reflect(-v,n);c=vec3(.50,.47,.42)*(himmel(r)*.9+SO*so*sch*(pow(nh,60.)*2.2+nl*.10));}
+        else{vec2 k=nah(p.xy);float r=length(k),a=atan(k.y,k.x)*RM,id=dot(floor((p.xy-k)*3.),vec2(1.,3.));     // Esche, Fasern laufen mit dem Reifen
+            float y=(r-RM)*(abs(n.z)>.6?1.:.4)+p.z*.8+rau(vec2(a*1.1+id,id))*.05;float g=rau(vec2(a*2.2+id*5.,y*150.))*.55+rau(vec2(a*7.,y*420.+id))*.45,j=.5+.5*sin(y*95.+rau(vec2(a*1.3,id+3.))*5.);
+            vec3 alb=mix(vec3(.62,.42,.245),vec3(.40,.235,.115),clamp(g*.75+j*.32-.14,0.,1.));alb*=.94+.12*rau(vec2(a*.6,id+9.));
+            float nahe=1.-.45*smoothstep(.05,0.,p.z);c=alb*(himmel(n)*nahe+SO*so*sch*nl)+vec3(.04)*(himmel(reflect(-v,n))*(1.+6.*pow(1.-max(dot(n,v),0.),4.))+SO*so*sch*pow(nh,34.)*3.4);}
+    }else{
+        // Wand: Kalkputz mit Kellenspuren, Schatten von Reifen und Fäden
+        float a=rau(p.xy*3.1)*.6+rau(p.xy*vec2(7.3,9.1)+4.)*.3,b=rau((p.xy+.012)*3.1)*.6+rau((p.xy+.012)*vec2(7.3,9.1)+4.)*.3,f=rau(p.xy*95.),g=rau(p.xy*95.+vec2(.45,.45));vec3 n=normalize(vec3((a-b)*vec2(1.9,1.7)-(g-f)*.10*smoothstep(.012,.003,px),1.));
+        float so=sonne(p.xy),sch=1.,ao=1.;for(int i=0;i<7;i++){float z=.012+float(i)*.031;vec2 k=nah(p.xy+uL.xy/uL.z*z);sch=min(sch,smoothstep(-.10,.16,(abs(length(k)-RM)-.0375)/(z+.02)));}
+        {vec2 k=nah(p.xy);float e=abs(length(k)-RM)-.0375;ao=1.-.42*exp(-max(e,0.)/.05);float i=smoothstep(1.12,.9,length(k));ao*=1.-.10*i;}
+        vec2 w=p.xy+uL.xy/uL.z*${HF};float l=log2(.0075*uS.w),D=0.;for(int i=0;i<6;i++){float o=float(i)*2.39996+.7,r=sqrt((float(i)+.5)/6.)*.0085;D+=dichte(w+vec2(cos(o),sin(o))*r,max(0.,l));}D/=6.;
+        sch*=mix(1.,exp(-D),.80);
+        c=vec3(.875,.86,.835)*(himmel(n)*ao*(1.-.16*(1.-exp(-dichte(p.xy,5.)*.9)))+SO*so*sch*max(dot(n,uL),0.)*.44);}
+    // Fäden vor allem anderen
+    float tf=(${HF}-uO.z)/d.z;vec2 f=(uO+d*tf).xy;float D=dichte(f,max(0.,log2(px*uS.w)-.35));if(!(ring&&stiftda))c=mix(c,vec3(.0065,.0062,.0065)+SO*.0035*sonne(f),1.-exp(-D));
+    vec2 m=s*vec2(.8,.9);c*=1.-.22*smoothstep(.3,1.5,dot(m,m));c*=.93;c=c*(1.+c*.12)/(1.+c*.42)*1.16;c=pow(clamp(c,0.,1.),vec3(1./2.2));
+    vec2 r=fract(gl_FragCoord.xy*vec2(.1031,.1030));r+=dot(r,r.yx+33.33);aus=vec4(c+(fract((r.x+r.y)*r.x)+fract((r.x+r.y)*r.y)-1.)/255.,1.);}`;
+let P = {}, leer = null, T = null;
+const W = {
+    aufbau() {
+        if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error('keine Gleitkomma-Ziele');
+        P = { l: programm(VSL, FSL), b: programm(VOLL, FSB) }; leer = gl.createVertexArray(); T = null; this.mass = ''; neuBauen = true;
+        const feld = k => { const a = gl.createVertexArray(), b = Array.from({ length: k }, () => gl.createBuffer()); gl.bindVertexArray(a); for (let i = 0; i < k; i++) { gl.bindBuffer(gl.ARRAY_BUFFER, b[i]); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(i, 1); } gl.bindVertexArray(null); return { a, b }; };
+        this.ruhend = feld(1); this.rege = feld(2);
+    },
+    groesse(b, h) {
+        const s = b + 'x' + h; if (s !== this.mass) { this.mass = s; const erst = !F; einrichten(b, h); aktiv.clear(); hand.clear(); if (erst && !RUHE && !WENIG) { sicht = Math.floor(N * .78); wickeln = { art: 1 }; } else { sicht = N; wickeln = null; } neuBauen = true; gl.bindBuffer(gl.ARRAY_BUFFER, this.ruhend.b[0]); gl.bufferData(gl.ARRAY_BUFFER, F, gl.STATIC_DRAW); }
+        const ex = K.ex + .02, ey = K.ey + .02, dichtePx = Math.min(4096 / (2 * ex), el.height / (2 * K.dist * K.tan) * 1.3), tb = Math.round(2 * ex * dichtePx), th = Math.round(2 * ey * dichtePx);
+        if (!T || T.b !== tb || T.h !== th) {
+            if (T) { T.t.forEach(t => gl.deleteTexture(t)); T.f.forEach(f => gl.deleteFramebuffer(f)); } T = { b: tb, h: th, px: dichtePx, rg: [-ex, -ey, 2 * ex, 2 * ey], t: [], f: [], n: 0 };
+            for (let i = 0; i < 2; i++) {
+                const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, i ? Math.floor(Math.log2(Math.max(tb, th))) + 1 : 1, gl.R16F, tb, th); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, i ? gl.LINEAR_MIPMAP_LINEAR : gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+                for (const w of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, w, gl.CLAMP_TO_EDGE); const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); T.t.push(t); T.f.push(f);
+            }
+            neuBauen = true;
+        }
+        if (MOMENT) this.moment();
+    },
+    schritt(dt) { const n = Math.ceil(dt / .0125); let a = 0; for (let i = 0; i < n; i++) a = Math.max(a, schritt(dt / n)); return a; },
+    linien(vao, n, kraft, seg) { const u = P.l.u, w = Math.max(1.25, DICKE * T.px) / T.px; gl.uniform3f(u.uP, 0, w, kraft * DICKE / w); gl.uniform1f(u.uSeg, seg); gl.bindVertexArray(vao.a); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, seg * 2 + 2, n); },
+    bild(t) {
+        const ruhig = RUHE || WENIG ? 0 : 1, B = el.width, H = el.height; gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null);
+        let anders = false; gl.useProgram(P.l.p); gl.uniform4fv(P.l.u.uRg, T.rg); gl.viewport(0, 0, T.b, T.h); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+        // 1 ruhende Fäden: nur Zu- und Abgänge nachtragen
+        if (neuBauen) { gl.bindFramebuffer(gl.FRAMEBUFFER, T.f[0]); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); T.n = 0; neuBauen = false; anders = true; }
+        if (T.n !== sicht) {
+            const a = Math.min(T.n, sicht), n = Math.abs(T.n - sicht); gl.bindFramebuffer(gl.FRAMEBUFFER, T.f[0]); gl.bindVertexArray(this.ruhend.a); gl.bindBuffer(gl.ARRAY_BUFFER, this.ruhend.b[0]); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, a * 16); gl.vertexAttrib4f(1, 0, 0, 0, 0);
+            this.linien(this.ruhend, n, sicht > T.n ? 1 : -1, 1); T.n = sicht; anders = true;
+        }
+        // 2 schwingende Fäden: aus der Ruhe herausnehmen, ausgelenkt wieder einzeichnen
+        if (aktiv.size || anders || this.warRege) {
+            gl.disable(gl.BLEND); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.f[0]); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.f[1]); gl.blitFramebuffer(0, 0, T.b, T.h, 0, 0, T.b, T.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+            if (aktiv.size) {
+                const a = new Float32Array(aktiv.size * 4), m = new Float32Array(aktiv.size * 4); let i = 0; for (const [k, Z] of aktiv) { a.set(F.subarray(k * 4, k * 4 + 4), i); m.set(Z.x, i); i += 4; }
+                gl.bindFramebuffer(gl.FRAMEBUFFER, T.f[1]); gl.enable(gl.BLEND); gl.bindVertexArray(this.rege.a); gl.bindBuffer(gl.ARRAY_BUFFER, this.rege.b[0]); gl.bufferData(gl.ARRAY_BUFFER, a, gl.DYNAMIC_DRAW); gl.bindBuffer(gl.ARRAY_BUFFER, this.rege.b[1]); gl.bufferData(gl.ARRAY_BUFFER, m, gl.DYNAMIC_DRAW); this.linien(this.rege, aktiv.size, -1, 1); this.linien(this.rege, aktiv.size, 1, 22);
+            }
+            this.warRege = aktiv.size > 0; gl.bindTexture(gl.TEXTURE_2D, T.t[1]); gl.generateMipmap(gl.TEXTURE_2D);
+        }
+        gl.disable(gl.BLEND);
+        // 3 Wand, Reifen, Fäden
+        const k = K.jetzt = kamera(K.gier + ruhig * (.045 * Math.sin(t * .12) + .014 * Math.sin(t * .29 + 1)), K.nick + ruhig * .018 * Math.sin(t * .15 + 2), K.dist, K.T), u = P.b.u, L = norm([-.56 + ruhig * .05 * Math.sin(t * .07), .66 + ruhig * .03 * Math.sin(t * .09), 1.20]);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, B, H); gl.useProgram(P.b.p); gl.bindTexture(gl.TEXTURE_2D, T.t[1]); gl.uniform1i(u.uD, 0); gl.uniform4fv(u.uRg, T.rg); gl.uniform3fv(u.uO, k.O); gl.uniform3fv(u.uR, k.R); gl.uniform3fv(u.uU, k.U); gl.uniform3fv(u.uFw, k.F); gl.uniform3fv(u.uL, L);
+        gl.uniform2f(u.uK, K.tan * K.f, K.tan); gl.uniform2f(u.uB, B, H); gl.uniform2fv(u.uC, O.flat()); gl.uniform4f(u.uS, ruhig * .35 * Math.sin(t * .05), 0, K.zwei ? .84 : 1, T.px); gl.bindVertexArray(leer); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    },
+    moment() {
+        const lauf = s => { for (let i = 0; i < s * 120; i++) schritt(1 / 120); }, b = K.b, h = K.h; sicht = N; aktiv.clear(); neuBauen = true; wickeln = null;
+        if (MOMENT === 1) for (let i = 0; i <= 40; i++) { const q = i / 40; zeig(1, b * (.12 + .55 * q), h * (.44 + .10 * Math.sin(q * 9)), 'zieh'); lauf(.012); }
+        if (MOMENT === 2) { sicht = Math.floor(N * .30); wickeln = { art: 1 }; lauf(.25); }
+        if (MOMENT === 3) { for (const o of O.slice(0, 3)) schlag(o[0] - .1, o[1], .26, .17); lauf(.045); }
+    }
+};
+ersatzbild(); addEventListener('resize', ersatzbild); eingabe(zeig);
+requestAnimationFrame(() => setTimeout(() => { wickle(); starte(W); }, 0));       // erst das SVG zeigen, dann rechnen
+</script>
+</body>
+</html>
