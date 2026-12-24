@@ -413,7 +413,7 @@ const W = {
         const n = Math.ceil(dt / .017); let e = 0; for (let i = 0; i < n; i++) e = wellen(dt / n);
         const zs = stoss ? Math.exp(-(((stoss.t - .9) / .8) ** 2)) : 0; sturm += (zs - sturm) * (1 - Math.exp(-dt * (zs > sturm ? 3 : .7)));
         const g = 1 - Math.exp(-dt * 1.6); blick.x += (blick.zx - blick.x) * g; blick.y += (blick.zy - blick.y) * g;
-        Lauf.ruhig = e < .02 && sturm < .03 && Math.abs(blick.zx - blick.x) < .02 && form > .98; return true;
+        Lauf.ruhig = e < .02 && sturm < .03 && Math.abs(blick.zx - blick.x) < .02 && form > .98; return !WENIG || e > .003 || sturm > .01 || !!stoss;
     },
     bild() {
         const t = RUHE ? 61 : zeit; gl.bindTexture(gl.TEXTURE_2D, T.welle.t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NX, NY, gl.RG, gl.FLOAT, U);

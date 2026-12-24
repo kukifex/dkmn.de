@@ -499,7 +499,7 @@ const W = {
         // uS trägt nachts den Mond; der Himmel braucht die echte Sonne
         gl.useProgram(P.bild.p); gl.uniform1i(P.bild.u.uN, reihen.length);
         voll(P.bild, null, Object.assign({}, gem, { uA0: Z[1].t[0], uA1: Z[1].t[1], uA2: Z[1].t[2], uB: [el.width, el.height], uSonne: F.s, uMond: F.m, uHell: F.hell, uStern: F.nacht * .30, uDreh: licht.a * G * .5 + t * .0015, uVogel: { vier: vf } }));
-        return RUHE && reif < N;
+        return RUHE ? reif < N : jung < 24;
     }
 };
 starte(W);

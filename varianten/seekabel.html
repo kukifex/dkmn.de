@@ -483,7 +483,7 @@ const W = {
         if (m === 2) { lam.hell = .05; impulse.length = 0; for (const s of [2.6, 5.6, 8.6, 11.4, 14.6, 17.5]) impuls(s, 1, 1.25); naechst = 99; }
         if (m === 3) { zeig(1, el.clientWidth * .52, el.clientHeight * .58, 'taste'); for (let i = 0; i < 70; i++) { still = 0; schritt(1 / 60); } }
     },
-    schritt(dt) { const n = Math.ceil(dt / .025); for (let i = 0; i < n; i++) schritt(dt / n * (WENIG ? .5 : 1)); Lauf.ruhig = still > 3 && wolke.k < .05; return true; },
+    schritt(dt) { const n = Math.ceil(dt / .025); for (let i = 0; i < n; i++) schritt(dt / n * (WENIG ? .5 : 1)); Lauf.ruhig = still > 3 && wolke.k < .05; return !WENIG || still < 5; },
     bild() {
         this.kamera(); nr = (nr + 1) % 512; const B = el.width, H = el.height, f = kam.f, R = kam.Rad;
         const br = misch(zwei ? 1.95 : 2.30, .95, lam.eng), Lh = 2.9, La = [lam.x - 2.7, Lh, lam.z + 1.5], Ld = V.n(V.m([lam.x - .12 * (1 - lam.eng), 0, lam.z], La)), LR = V.n(V.k(Ld, [0, 0, -1])), LU = V.k(LR, Ld), ta = br / Math.hypot(...V.m([lam.x, 0, lam.z], La)), LP = vp(La, LR, LU, Ld, ta * 1.12, ta * 1.12, 1.2, 9), LF = [1.18, .93, .66].map(v => v * misch(96, 84, lam.eng) * lam.hell);
