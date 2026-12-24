@@ -270,7 +270,7 @@ const F_AUFLOESEN = G_MATH + `uniform sampler2D uT,uZ;uniform vec2 uB,uNF;unifor
 #define HELL 6.
 vec3 roh(vec2 q){vec3 c=textureLod(uT,q,0.).rgb;return c/max(1.-max(c.r,max(c.g,c.b))/HELL,.01);}
 float zl(float d){return 2.*uNF.x*uNF.y/(uNF.y+uNF.x-(d*2.-1.)*(uNF.y-uNF.x));}
-float kreis(float z){return clamp(uD.x*(1./uD.y-1./z),-uD.z,uD.z);}     // Zerstreuungskreis in Bildhöhen: dünne Linse, Schärfe bei uD.y
+float kreis(float z){float k=uD.x*(1./uD.y-1./z);return clamp(sign(k)*max(abs(k)-uD.w,0.),-uD.z,uD.z);}     // Zerstreuungskreis in Bildhöhen: dünne Linse, Schärfe bei uD.y
 void main(){vec2 q=gl_FragCoord.xy/uB;vec3 c=roh(q);
     if(uD.x>0.){float z=zl(textureLod(uZ,q,0.).r),k=kreis(z),w=ign(gl_FragCoord.xy+5.588238*uNr)*6.28318;vec3 s=c;float g=1.;vec2 f=vec2(uB.y/uB.x,1.);
         for(int i=0;i<LINSE;i++){float r=sqrt((float(i)+.5)/float(LINSE)),a=float(i)*2.39996+w,R=r*uD.z;vec2 p=q+vec2(cos(a),sin(a))*R*f;float zi=zl(textureLod(uZ,p,0.).r),ki=abs(kreis(zi));
@@ -341,7 +341,7 @@ const Bild = {
     aufbau(X) {
         if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error('keine Gleitkomma-Ziele');
         leer = gl.createVertexArray(); this.X = X; this.Z = null; this.VPa = null; this.zahl = 0; this.sNeu = true;
-        this.p = { auf: programm(VOLL, `#define LINSE ${X.linsentakt || 22}\n` + F_AUFLOESEN), ao: programm(VOLL, F_AO), weich: programm(VOLL, F_WEICH), zeit: programm(VOLL, F_ZEIT), klein: programm(VOLL, F_KLEIN), gross: programm(VOLL, F_GROSS),
+        this.p = { auf: programm(VOLL, `#define LINSE ${X.linsentakt || 22}\n` + (X.hell ? F_AUFLOESEN.replace("HELL 6.", "HELL 1e6") : F_AUFLOESEN)), ao: programm(VOLL, F_AO), weich: programm(VOLL, F_WEICH), zeit: programm(VOLL, F_ZEIT), klein: programm(VOLL, F_KLEIN), gross: programm(VOLL, F_GROSS),
             fertig: programm(VOLL, F_FERTIG.replace('FARBE', X.farbe || 'vec3 farbe(vec3 c,vec2 q){return zurueck(c);}')) };
         const k = this.sk = X.schattenkarte || 2048; this.tS = textur(k, k, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.NEAREST); this.fS = rahmen(null, this.tS); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
         this.env = umgebung(X.umwelt); X.laden();
@@ -351,7 +351,7 @@ const Bild = {
         const Z = this.Z = { t: [], f: [], r: [] }, T = t => (Z.t.push(t), t), F = f => (Z.f.push(f), f);
         const tiefe = () => T(textur(B, H, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.NEAREST));
         Z.farbe = T(hdr(B, H)); Z.tiefe = tiefe(); Z.fr = F(rahmen(Z.farbe, Z.tiefe));
-        for (const ms of [Math.min(this.X.ms ?? 4, gl.getParameter(gl.MAX_SAMPLES)), 0]) {      // kann die Karte die Tiefe nicht auflösen: ohne MSAA, das zeitliche Mittel glättet
+        for (const ms of [Math.min(this.X.ms ?? (Lauf.stufe < .75 ? 2 : 4), gl.getParameter(gl.MAX_SAMPLES)), 0]) {      // kann die Karte die Tiefe nicht auflösen: ohne MSAA, das zeitliche Mittel glättet
             while (gl.getError()); Z.ms = ms;
             const f = F(gl.createFramebuffer()); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
             for (const [i, a] of [[gl.RGBA16F, gl.COLOR_ATTACHMENT0], [gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT]]) { const r = gl.createRenderbuffer(); Z.r.push(r); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, Z.ms, i, B, H); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, a, gl.RENDERBUFFER, r); }
@@ -377,7 +377,10 @@ const Bild = {
         if (this.sNeu || !X.schattenfest) { gl.bindFramebuffer(gl.FRAMEBUFFER, this.fS); gl.viewport(0, 0, this.sk, this.sk); gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2); X.male('schatten', setze); gl.disable(gl.POLYGON_OFFSET_FILL); this.sNeu = false; }
         // das Hauptbild liest Tiefe und Farbe des vorigen Bildes; darum erst in den eigenen Puffer (MSAA), dann auflösen
         
-        gl.bindFramebuffer(gl.FRAMEBUFFER, Z.fm); gl.viewport(0, 0, B, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); X.male('bild', setze); this.blit(Z);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, Z.fm); gl.viewport(0, 0, B, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); if (X.vorab) {                                             // erst nur die Tiefe: verdeckte Flächen werden danach nicht mehr schattiert
+            gl.colorMask(false, false, false, false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1); X.male('schatten', w => { setze(w); gl.uniformMatrix4fv(w.u.uLM, false, VP); }); gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true); gl.depthFunc(gl.LEQUAL);
+        }
+        X.male('bild', setze); this.blit(Z);
         gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(true);
         const q = p.auf, s = X.linse || [0, 1, 0, 0]; gl.useProgram(q.p); tex(q, 'uT', 0, Z.farbe); tex(q, 'uZ', 1, Z.tiefe); gl.uniform2f(q.u.uNF, k.n, k.w); gl.uniform4f(q.u.uD, ...s); gl.uniform1f(q.u.uNr, this.nr % 64); voll(q, Z.fmi, B, H);
         if (X.ao) { gl.useProgram(p.ao.p); tex(p.ao, 'uZ', 0, Z.tiefe); gl.uniform2f(p.ao.u.uNF, k.n, k.w); gl.uniform4f(p.ao.u.uK, k.tan * B / H, k.tan, X.ao[0], X.ao[1]); gl.uniform1f(p.ao.u.uNr, this.nr % 64); voll(p.ao, Z.a[0].f, Z.ab, Z.ah);
@@ -415,7 +418,7 @@ function starte(X) {
         }
         let regt = false; if (!RUHE) { Lauf.t += dt; regt = X.schritt(dt, Lauf.t); }
         if (regt) Lauf.reif = 0;
-        if (Lauf.reif < REIF) { Bild.teil(!regt); Lauf.reif++; if (!RUHE || Lauf.reif === 1 || Lauf.reif % 4 === 0 || Lauf.reif >= REIF) Bild.ausgabe(); document.documentElement.classList.add("da"); if (RUHE) el.style.transition = "none"; }
+        if (Lauf.reif < REIF) { Bild.teil(!regt); Lauf.reif++; if (!RUHE || Lauf.reif === 1 || Lauf.reif % 2 === 0 || Lauf.reif >= REIF) Bild.ausgabe(); document.documentElement.classList.add("da"); if (RUHE) el.style.transition = "none"; }
         if (Lauf.reif < REIF || !RUHE && X.wartet()) Lauf.handle = requestAnimationFrame(takt); else Lauf.wach = false;
     };
     Lauf.wecke = () => { if (!Lauf.wach && gl) { Lauf.wach = true; Lauf.letzte = performance.now() - 16; Lauf.handle = requestAnimationFrame(takt); } };
@@ -571,19 +574,19 @@ void main(){vec3 n=normalize(vN),v=normalize(uAuge-vP),c=vec3(0);int m=vM.x,t=vM
     vec3 toen=mix(vec3(1),vec3(.62,.82,1.16),k*.75);
     float o=so(a,nv,rau);c+=e*envB(F0,rau,nv)*mix(o,1.,sp.a*.7)*toen;
     float s=schatten(vP,n);c+=glanz(n,v,uLR,F0,rau+.08)*vec3(1.,.93,.84)*1.3*s*toen;
-    vec3 lg=normalize(vec3(uGl.x,clamp(r.y,uGl.y-.35,uGl.y+.35),uGl.z));c+=glanz(n,v,lg,F0,rau+.10)*vec3(1.,.90,.72)*1.35*o*toen;      // wandernder Glanz: schmale senkrechte Lampe
+    vec3 lg=normalize(vec3(uGl.x,clamp(r.y,uGl.y-.35,uGl.y+.35),uGl.z));c+=glanz(n,v,lg,F0,rau+.10)*vec3(1.,.90,.72)*.95*o*toen;      // wandernder Glanz: schmale senkrechte Lampe
     // Licht der Buchstaben auf Nachbarteile: Zylinder als warme Fläche
     if(m!=${SCHILD}&&m!=${SCHNITT}){for(int i=0;i<uZahl;i++){vec3 q=vP-vec3(0,uTr[i].x,0);float R=length(q.xz);vec3 z=vec3(q.xz*1.9/max(R,.1),0).xzy;z.y=clamp(q.y,-uTr[i].y*.5,uTr[i].y*.5);vec3 l=z-q;float d2=dot(l,l);l/=sqrt(d2+1e-4);c+=F0*licht*sat(dot(n,l)*.6+.3)*.10/(d2+.22)*a*smoothstep(-.2,.9,vP.z/max(R,.1))*step(1.5,R);}}
     aus=pack(c);aus.a=alpha;}`;
 const VSS = `layout(location=0)in vec3 aP;layout(location=2)in vec2 aU;layout(location=3)in vec2 aM;uniform mat4 uLM;out vec2 vU;flat out ivec2 vM;void main(){vU=aU;vM=ivec2(aM+.5);gl_Position=uLM*vec4(aP,1);}`;
-const FSS = G_MATH + G_SCHRIFT + `in vec2 vU;flat in ivec2 vM;void main(){if((vM.x==${SCHILD}||vM.x==${INNEN})&&schrift(vU,vM.y)<0.)discard;}`;
+const FSS = G_MATH + G_SCHRIFT + `in vec2 vU;flat in ivec2 vM;void main(){if((vM.x==${SCHILD}||vM.x==${INNEN})&&schrift(vU,vM.y)<.012)discard;}`;
 const FSG = G_MATH + `uniform vec2 uB;uniform vec4 uGr;uniform float uKalt[10];uniform sampler2D uX;out vec4 aus;void main(){vec2 q=(gl_FragCoord.xy/uB-.5)*vec2(uB.x/uB.y,1.);
     float d=length((q-uGr.xy)*vec2(.80,1.)),k=(uKalt[2]+uKalt[3])*.5;vec3 c=mix(vec3(.066,.053,.043),vec3(.0098,.0078,.0064),smoothstep(0.,1.02,pow(d,.85)));c*=mix(vec3(1),vec3(.80,.95,1.15),k);c*=.96+.08*n3(vec3(q*3.,1.));
     float m=c.r;aus=vec4(c/(1.+m/6.),1);}`;
 
 // ---------------------------------------------------------------- Szene
 const Szene = {
-    umwelt: G_MATH.slice(0, 0) + UMWELT, dichte: 1.5, ao: [.34, 1.25], linse: [0, 1, 0, 0], film: [1.10, 0, .8, .35], hof: .13, schattenkarte: 2048, schattenfest: true, traege: .085,
+    umwelt: G_MATH.slice(0, 0) + UMWELT, dichte: 1.5, ao: [.34, 1.25], linse: [0, 1, 0, 0], film: [1.10, 0, .8, .35], hof: .13, schattenkarte: 2048, schattenfest: true, vorab: true, traege: .085,
     farbe: `vec3 farbe(vec3 c,vec2 q){c=pow(max(c,0.),vec3(1.32));float l=dot(c,vec3(.2126,.7152,.0722));c=max(mix(vec3(l),c,1.36),0.);return zurueck(c)*1.02;}`,
     licht: { r: [-.55, 1.25, .95], ziel: [0, 0, 0], weit: 8, b: 4.2, gross: .16, maxi: 1.2 },
     kam: { O: [0, 0, 9], Z: [0, 0, 0], oben: [0, 1, 0], tan: .26, n: .5, w: 40 },

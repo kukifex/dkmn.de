@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<!--
+Rechenwerk
+Idee:    Eine mechanische Rechenmaschine: Säulen aus messingnen Zahlenrädern; stehen alle Räder auf null, fügen sich ihre Kränze zu DKMN.
+Technik: WebGL2 ohne Bibliothek. Räder, Übertragshebel, Kegelräder und Gestell als echte Körper, Messing mit Drehspuren nach GGX, Spiegelungen im vorigen Bild,
+         weiche Schatten, Umgebungsverdeckung, zeitliches Mittel. Räder mit Trägheit, Reibung und zehn Rasten.
+Richtig: Zurückgestellt wird durch Rechnen: jede Säule ist eine vierzehnstellige Zahl, erst kommt die Ergänzung auf lauter Neunen dazu, dann eine Eins -
+         der Übertrag läuft als Wendel der Hebel von Stelle zu Stelle nach oben, und jedes Rad springt von neun auf null.
+Schalter: ?ruhe  ?moment=1 (Übertrag läuft durch)  2 (verdreht)  3 (Ergänzung auf Neunen)
+-->
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0f1110">
+<title>DKMN</title>
+<style>:root { --grund: #131615; --schrift: #c9a35f; --fokus: #f0d9a8; }</style>
+<style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: var(--grund); overscroll-behavior: none; }
+    #buehne, #ersatz { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #buehne { touch-action: none; cursor: default; outline: none; opacity: 0; transition: opacity .5s; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+    .da #buehne { opacity: 1; }
+    #buehne:focus-visible { outline: 2px solid var(--fokus); outline-offset: -5px; }
+    #ersatz { fill: var(--schrift); }
+    .ohne-gl #buehne { display: none; }
+    h1 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<h1>DKMN</h1>
+<svg id="ersatz" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
+<canvas id="buehne" role="img" tabindex="0" aria-label="DKMN auf den Rädern einer mechanischen Rechenmaschine"></canvas>
+<script>
+'use strict';
+const PARAM = new URLSearchParams(location.search);
+const MOMENT = PARAM.has('moment') ? (+PARAM.get('moment') || 1) : 0;
+const RUHE = PARAM.has('ruhe') || MOMENT > 0;
+const WENIG = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const el = document.getElementById('buehne');
+const klemm = (x, a, b) => x < a ? a : x > b ? b : x;
+const weich = (a, b, x) => { x = klemm((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+const misch = (a, b, t) => a + (b - a) * t;
+let saat = 7; const zufall = () => { saat = (saat + 0x6D2B79F5) | 0; let t = Math.imul(saat ^ saat >>> 15, 1 | saat); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+
+// ---------------------------------------------------------------- Vektoren und Matrizen (spaltenweise)
+const plus = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], minus = (a, b) => plus(a, b, -1);
+const punkt = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], kreuz = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = a => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const mal = (a, b) => { const o = new Float64Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; };
+function kehr(m) {                                                 // Kehrmatrix 4 x 4 (Gauß-Jordan)
+    const a = [...Array(4)].map((_, r) => [...Array(8)].map((_, c) => c < 4 ? m[c * 4 + r] : c - 4 === r ? 1 : 0));
+    for (let c = 0; c < 4; c++) {
+        let p = c; for (let r = c; r < 4; r++) if (Math.abs(a[r][c]) > Math.abs(a[p][c])) p = r; [a[c], a[p]] = [a[p], a[c]];
+        const d = a[c][c]; for (let k = 0; k < 8; k++) a[c][k] /= d;
+        for (let r = 0; r < 4; r++) if (r !== c) { const f = a[r][c]; for (let k = 0; k < 8; k++) a[r][k] -= f * a[c][k]; }
+    }
+    const o = new Float64Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r][c + 4]; return o;
+}
+const blick = (O, Z, oben = [0, 1, 0]) => { const f = norm(minus(Z, O)), r = norm(kreuz(f, oben)), u = kreuz(r, f); return new Float64Array([r[0], u[0], -f[0], 0, r[1], u[1], -f[1], 0, r[2], u[2], -f[2], 0, -punkt(r, O), -punkt(u, O), punkt(f, O), 1]); };
+const linse = (tan, f, n, w, jx = 0, jy = 0) => new Float64Array([1 / (tan * f), 0, 0, 0, 0, 1 / tan, 0, 0, jx, jy, -(w + n) / (w - n), -1, 0, 0, -2 * w * n / (w - n), 0]);
+const parallel = (b, h, n, w) => new Float64Array([1 / b, 0, 0, 0, 0, 1 / h, 0, 0, 0, 0, -2 / (w - n), 0, 0, 0, -(w + n) / (w - n), 1]);
+
+// ---------------------------------------------------------------- Buchstaben: eigene Grotesk als geschlossene Umrisse, Versalhöhe 1, y nach unten
+const UMRISS = {
+    D(w, s, b) {
+        const bogen = (x0, r, y0, y1, k) => { const p = [], n = 22; for (const [a, c, d, e] of [[[x0, y0], [x0 + (r - x0) * k, y0], [r, misch(y0, .5, .40)], [r, .5]], [[r, .5], [r, misch(y1, .5, .40)], [x0 + (r - x0) * k, y1], [x0, y1]]])
+            for (let i = 0; i < n; i++) { const t = i / n, q = 1 - t; p.push([0, 1].map(j => q * q * q * a[j] + 3 * q * q * t * c[j] + 3 * q * t * t * d[j] + t * t * t * e[j])); } p.push([x0, y1]); return p; };
+        return [[[0, 0], ...bogen(w * .46, w, 0, 1, .66), [0, 1]], [[s, b], [s, 1 - b], ...bogen(w * .44, w - s, b, 1 - b, .72).reverse()]];
+    },
+    K(w, s) {
+        const a = s * 1.24, y1 = .42, y2 = y1 + s * 1.34, A = [w - .012, 0], B = [s, y2], t = .50, P = [misch(A[0], B[0], t), misch(A[1], B[1], t)];
+        const dx = (w - P[0]) / (1 - P[1]), m = (B[0] - A[0]) / B[1];    // rechte Beinkante P -> (w, 1), linke parallel durch (w - a, 1), beide enden an der Unterkante des Arms
+        const y = (w - a - dx - A[0]) / (m - dx), Q = [A[0] + m * y, y];
+        return [[[0, 0], [s, 0], [s, y1], [w - a - .012, 0], A, P, [w, 1], [w - a, 1], Q, B, [s, 1], [0, 1]]];
+    },
+    M(w, s) {
+        const d = s * 1.12, m = w / 2, v = .80, e = s * .34, y = s * v / (m - e), o = v - s * 1.40;
+        return [[[0, 0], [d, 0], [m, o], [w - d, 0], [w, 0], [w, 1], [w - s, 1], [w - s, y], [m + e, v], [m - e, v], [s, y], [s, 1], [0, 1]]];
+    },
+    N(w, s) { const d = s * 1.16, k = w - d; return [[[0, 0], [d, 0], [w - s, (w - s - d) / k], [w - s, 0], [w, 0], [w, 1], [w - d, 1], [s, s / k], [s, 1], [0, 1]]]; }
+};
+// Satz: eine Zeile oder DK / MN als gleich breiter Block
+function satz(zwei, s = .2, b = .17) {
+    const z = zwei ? [['D', 0, 0, .83], ['K', .98, 0, .86], ['M', 0, 1.2, .94], ['N', 1.08, 1.2, .76]] : [['D', 0, 0, .76], ['K', .905, 0, .79], ['M', 1.80, 0, .95], ['N', 2.915, 0, .77]];
+    return { b: Math.max(...z.map(l => l[1] + l[3])), h: zwei ? 2.2 : 1, z: z.map(([c, x, y, w]) => ({ c, x, y, w, u: UMRISS[c](w, s, b) })) };
+}
+function ersatzbild() {
+    const zwei = innerWidth < innerHeight * .9, S = satz(zwei), v = document.getElementById('ersatz'), k = zwei ? .17 : (1 / (typeof SATZBREITE === "number" ? SATZBREITE : .66) - 1) / 2;
+    v.setAttribute('viewBox', `${-k * S.b} ${-.3} ${S.b * (1 + 2 * k)} ${S.h + .6}`);
+    v.innerHTML = S.z.map(l => `<path fill-rule="evenodd" transform="translate(${l.x} ${l.y})" d="${l.u.map(q => 'M' + q.map(p => p.map(a => a.toFixed(4)).join(' ')).join('L') + 'Z').join('')}"/>`).join('');
+}
+// Abstand zum Umriss (innen negativ) als Gleitkommafeld, je Buchstabe eine Kachel
+function abstand(u, x, y) {
+    let d = 1e9, innen = false;
+    for (const q of u) for (let i = 0, j = q.length - 1; i < q.length; j = i++) {
+        const ax = q[j][0], ay = q[j][1], bx = q[i][0], by = q[i][1], ex = bx - ax, ey = by - ay, wx = x - ax, wy = y - ay, t = klemm((wx * ex + wy * ey) / (ex * ex + ey * ey || 1), 0, 1), px = wx - ex * t, py = wy - ey * t;
+        d = Math.min(d, px * px + py * py); if ((ay > y) !== (by > y) && x < ex * (y - ay) / ey + ax) innen = !innen;
+    }
+    return innen ? -Math.sqrt(d) : Math.sqrt(d);
+}
+// Dreieckszerlegung eines Vielecks mit Löchern (Ohren abschneiden); liefert [Punkte, Indizes]
+function zerlege(umrisse) {
+    const flaeche = q => q.reduce((s, p, i) => { const r = q[(i + 1) % q.length]; return s + p[0] * r[1] - r[0] * p[1]; }, 0);
+    let P = umrisse[0].slice(); if (flaeche(P) < 0) P.reverse();
+    for (let loch of umrisse.slice(1)) {
+        loch = loch.slice(); if (flaeche(loch) > 0) loch.reverse(); let k = 0; loch.forEach((p, i) => { if (p[0] > loch[k][0]) k = i; });
+        const l = loch[k]; let best = -1, bd = 1e9;
+        P.forEach((p, i) => { const d = Math.hypot(p[0] - l[0], p[1] - l[1]); if (p[0] > l[0] && d < bd) { bd = d; best = i; } });
+        P = [...P.slice(0, best + 1), ...loch.slice(k), ...loch.slice(0, k + 1), ...P.slice(best)];
+    }
+    const idx = P.map((_, i) => i), I = [], X = (a, b, c) => (P[b][0] - P[a][0]) * (P[c][1] - P[a][1]) - (P[b][1] - P[a][1]) * (P[c][0] - P[a][0]);
+    let wacht = 0;
+    while (idx.length > 3 && wacht++ < 9999) {
+        let gut = -1, guete = -1e9;
+        for (let i = 0; i < idx.length; i++) {
+            const a = idx[(i + idx.length - 1) % idx.length], b = idx[i], c = idx[(i + 1) % idx.length], f = X(a, b, c); if (f <= 1e-12) continue;
+            let ok = true; for (const q of idx) { if (q === a || q === b || q === c) continue; const p = P[q]; if ((p[0] === P[a][0] && p[1] === P[a][1]) || (p[0] === P[b][0] && p[1] === P[b][1]) || (p[0] === P[c][0] && p[1] === P[c][1])) continue; if (X(a, b, q) >= 0 && X(b, c, q) >= 0 && X(c, a, q) >= 0) { ok = false; break; } }
+            if (ok) { const g = f / (1e-6 + Math.max((P[a][0] - P[c][0]) ** 2 + (P[a][1] - P[c][1]) ** 2, 1e-6)); if (g > guete) { guete = g; gut = i; } }
+        }
+        if (gut < 0) gut = 0;
+        I.push(idx[(gut + idx.length - 1) % idx.length], idx[gut], idx[(gut + 1) % idx.length]); idx.splice(gut, 1);
+    }
+    I.push(...idx); return [P, I];
+}
+// Umriss um d nach innen versetzt (Gehrung); Außenumriss und Löcher haben entgegengesetzten Drehsinn oder werden darauf gebracht
+function versetzt(umrisse, d) {
+    return umrisse.map((q, k) => {
+        const f = q.reduce((s, p, i) => { const r = q[(i + 1) % q.length]; return s + p[0] * r[1] - r[0] * p[1]; }, 0), vz = (f > 0 ? 1 : -1) * (k ? -1 : 1);
+        q = q.filter((p, i) => { const r = q[(i + 1) % q.length]; return Math.hypot(p[0] - r[0], p[1] - r[1]) > 1e-6; });
+        return q.map((p, i) => { const a = q[(i + q.length - 1) % q.length], b = q[(i + 1) % q.length], n = (u, v) => { const x = v[0] - u[0], y = v[1] - u[1], l = Math.hypot(x, y); return [-y / l * vz, x / l * vz]; }, n1 = n(a, p), n2 = n(p, b), c = 1 + n1[0] * n2[0] + n1[1] * n2[1];
+            return { p, i: [p[0] + (n1[0] + n2[0]) / c * d, p[1] + (n1[1] + n2[1]) / c * d], n1, n2 }; });
+    });
+}
+
+// ---------------------------------------------------------------- Netz: je Ecke Ort 3, Normale 3, uv 2, Stoff und Kennung
+class Netz {
+    constructor() { this.v = new Float32Array(1 << 18); this.i = new Uint32Array(1 << 17); this.nv = 0; this.ni = 0; this.m = 0; this.id = 0; this.T = null; }
+    ecke(p, n, u = 0, w = 0) {
+        if ((this.nv + 1) * 10 > this.v.length) { const a = new Float32Array(this.v.length * 2); a.set(this.v); this.v = a; }
+        if (this.T) { const t = this.T; p = plus(plus(plus(t[3], t[0], p[0]), t[1], p[1]), t[2], p[2]); n = plus(plus([t[0][0] * n[0], t[0][1] * n[0], t[0][2] * n[0]], t[1], n[1]), t[2], n[2]); }
+        const o = this.nv * 10, v = this.v; v[o] = p[0]; v[o + 1] = p[1]; v[o + 2] = p[2]; v[o + 3] = n[0]; v[o + 4] = n[1]; v[o + 5] = n[2]; v[o + 6] = u; v[o + 7] = w; v[o + 8] = this.m; v[o + 9] = this.id; return this.nv++;
+    }
+    drei(a, b, c) { if (this.ni + 3 > this.i.length) { const q = new Uint32Array(this.i.length * 2); q.set(this.i); this.i = q; } this.i[this.ni++] = a; this.i[this.ni++] = b; this.i[this.ni++] = c; }
+    vier(a, b, c, d) { this.drei(a, b, c); this.drei(a, c, d); }
+    in(T, f) { const alt = this.T; this.T = T; f(); this.T = alt; }        // T = [x, y, z, Ort]
+    drehe(profil, seg = 48, a0 = 0, a1 = 2 * Math.PI) {                    // Drehkörper um y; profil = [r, y, nr, ny, uv]
+        const s0 = this.nv, n = profil.length;
+        for (let j = 0; j <= seg; j++) { const a = a0 + (a1 - a0) * j / seg, c = Math.sin(a), s = Math.cos(a); for (const q of profil) this.ecke([q[0] * c, q[1], q[0] * s], [q[2] * c, q[3], q[2] * s], a, q[4] || 0); }
+        for (let j = 0; j < seg; j++) for (let k = 0; k < n - 1; k++) { if (profil[k][5]) continue; const a = s0 + j * n + k; this.vier(a, a + n, a + n + 1, a + 1); }
+    }
+    rohr(p, r, seg = 8, u0 = 0) {                                          // Rohr entlang der Punkte, drehungsfreies Begleitdreibein
+        const s0 = this.nv, n = p.length; let t = norm(minus(p[1], p[0])), x = norm(kreuz(t, Math.abs(t[1]) < .9 ? [0, 1, 0] : [1, 0, 0])), l = u0;
+        for (let i = 0; i < n; i++) {
+            const t2 = norm(minus(p[Math.min(i + 1, n - 1)], p[Math.max(i - 1, 0)])); x = norm(plus(x, t2, -punkt(x, t2))); const y = kreuz(t2, x); if (i) l += Math.hypot(...minus(p[i], p[i - 1])); const rr = typeof r === 'function' ? r(i / (n - 1), l) : r;
+            for (let k = 0; k <= seg; k++) { const a = k / seg * 2 * Math.PI, q = plus([x[0] * Math.cos(a), x[1] * Math.cos(a), x[2] * Math.cos(a)], y, Math.sin(a)); this.ecke(plus(p[i], q, rr), q, l, k / seg); }
+        }
+        for (let i = 0; i < n - 1; i++) for (let k = 0; k < seg; k++) { const a = s0 + i * (seg + 1) + k; this.vier(a, a + 1, a + seg + 2, a + seg + 1); }
+    }
+    quader(c, h, b = .01) {                                                // Quader mit gefasten, weich schattierten Kanten
+        const s = this.nv, V = {}, vz = [-1, 1];
+        for (let a = 0; a < 3; a++) for (const x of vz) for (const y of vz) for (const z of vz) { const q = [x, y, z], p = [0, 1, 2].map(i => c[i] + q[i] * (h[i] - (i === a ? 0 : b))), n = [0, 0, 0]; n[a] = q[a]; const o = [0, 1, 2].filter(i => i !== a); V[[a, x, y, z]] = this.ecke(p, n, p[o[0]], p[o[1]]); }
+        for (let a = 0; a < 3; a++) for (const f of vz) { const e = (u, w) => { const q = [0, 0, 0]; q[a] = f; q[(a + 1) % 3] = u; q[(a + 2) % 3] = w; return V[[a, ...q]]; }; this.vier(e(-1, -1), e(1, -1), e(1, 1), e(-1, 1)); }
+        for (let a = 0; a < 3; a++) { const d = (a + 1) % 3, g = (a + 2) % 3; for (const f of vz) for (const u of vz) { const e = (k, w) => { const q = [0, 0, 0]; q[a] = f; q[d] = u; q[g] = w; return V[[k, ...q]]; }; this.vier(e(a, -1), e(a, 1), e(d, 1), e(d, -1)); } }
+        for (const x of vz) for (const y of vz) for (const z of vz) this.drei(V[[0, x, y, z]], V[[1, x, y, z]], V[[2, x, y, z]]); return s;
+    }
+    // Tafel aus Umrissen in der Ebene (x, z): Deckfläche bei y1, Wände bis y0, Fase f mit gerundetem Übergang
+    tafel(umrisse, y0, y1, f = .01, ort = (x, z) => [x, z]) {
+        const K = versetzt(umrisse, f), [P, I] = zerlege(K.map(q => q.map(e => e.i))), s = this.nv;
+        for (const p of P) { const q = ort(...p); this.ecke([q[0], y1, q[1]], [0, 1, 0], p[0], p[1]); } for (let i = 0; i < I.length; i += 3) this.drei(s + I[i], s + I[i + 1], s + I[i + 2]);
+        for (const q of K) for (let i = 0; i < q.length; i++) {
+            const a = q[i], b = q[(i + 1) % q.length], glatt = (u, v) => u[0] * v[0] + u[1] * v[1] > .85, m = (e, n) => { if (!glatt(e.n1, e.n2)) return n; const l = Math.hypot(e.n1[0] + e.n2[0], e.n1[1] + e.n2[1]); return [(e.n1[0] + e.n2[0]) / l, (e.n1[1] + e.n2[1]) / l]; };
+            const na = m(a, a.n2), nb = m(b, a.n2), L = [], st = 3;
+            for (let k = 0; k <= st + 1; k++) { const w = Math.min(k, st) / st * Math.PI / 2, c = Math.cos(w), t = Math.sin(w), y = k > st ? y0 : y1 - f * (1 - c); for (const [e, n] of [[a, na], [b, nb]]) { const g = [misch(e.i[0], e.p[0], t), misch(e.i[1], e.p[1], t)], o = ort(...g); L.push(this.ecke([o[0], y, o[1]], [-n[0] * t, c, -n[1] * t], g[0], g[1])); } }
+            for (let k = 0; k <= st; k++) this.vier(L[k * 2], L[k * 2 + 1], L[k * 2 + 3], L[k * 2 + 2]);
+        }
+    }
+}
+// Profil für Drehkörper: Vieleck [r, y] gegen den Uhrzeigersinn (außen = rechts der Laufrichtung), jede Ecke mit Radius gerundet
+function profil(p, r = .01, n = 3) {
+    const A = []; let l = 0; const seg = p.slice(1).map((q, i) => { const d = Math.hypot(q[0] - p[i][0], q[1] - p[i][1]); return { a: p[i], b: q, d, t: [(q[0] - p[i][0]) / d, (q[1] - p[i][1]) / d] }; });
+    const setze = (x, y, nx, ny) => { if (A.length) l += Math.hypot(x - A[A.length - 1][0], y - A[A.length - 1][1]); A.push([x, y, nx, ny, l]); };
+    setze(p[0][0], p[0][1], seg[0].t[1], -seg[0].t[0]);
+    for (let i = 0; i < seg.length - 1; i++) {
+        const s = seg[i], t = seg[i + 1], c = klemm(s.t[0] * t.t[0] + s.t[1] * t.t[1], -1, 1), w = Math.acos(c), x = s.t[0] * t.t[1] - s.t[1] * t.t[0], vz = x >= 0 ? 1 : -1, tan = Math.tan(w / 2);
+        const e = Math.min((s.b[2] ?? r) * tan, s.d * .49, t.d * .49), R = e / (tan || 1), P = [s.b[0] - s.t[0] * e, s.b[1] - s.t[1] * e], n1 = [s.t[1], -s.t[0]], C = [P[0] - n1[0] * R * vz, P[1] - n1[1] * R * vz];
+        for (let k = 0; k <= n; k++) { const a = w * k / n * vz, co = Math.cos(a), si = Math.sin(a), N = [n1[0] * co - n1[1] * si, n1[0] * si + n1[1] * co]; setze(C[0] + N[0] * R * vz, C[1] + N[1] * R * vz, N[0], N[1]); }
+    }
+    const z = seg[seg.length - 1]; setze(z.b[0], z.b[1], z.t[1], -z.t[0]); return A;
+}
+// glatte Kurve durch Stützpunkte (Catmull-Rom, zentripetal genug für kurze Bögen)
+function kurve(p, n) {
+    const o = [], g = i => p[klemm(i, 0, p.length - 1)];
+    for (let i = 0; i < p.length - 1; i++) for (let k = 0; k < n; k++) { const t = k / n, a = g(i - 1), b = g(i), c = g(i + 1), d = g(i + 2); o.push([0, 1, 2].map(j => .5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t * t + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t * t * t))); }
+    o.push(p[p.length - 1]); return o;
+}
+
+// ---------------------------------------------------------------- WebGL
+let gl = null;
+const KOPF = '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;precision highp samplerCube;\n';
+function programm(vs, fs) {
+    const p = gl.createProgram();
+    for (const [t, q] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+        const s = gl.createShader(t); gl.shaderSource(s, KOPF + q); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s) + '\n' + q.split('\n').map((z, i) => i + 5 + ': ' + z).join('\n'));
+        gl.attachShader(p, s);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p));
+    const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0;
+    for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i).name.replace('[0]', ''); u[a] = gl.getUniformLocation(p, a); }
+    return { p, u };
+}
+function textur(w, h, intern, format, typ, filter, daten = null) {
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, intern, w, h, 0, format, typ, daten);
+    for (const f of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, f, filter);
+    for (const f of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, f, gl.CLAMP_TO_EDGE); return t;
+}
+const hdr = (w, h, d = null) => textur(w, h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, gl.LINEAR, d);
+const rahmen = (farbe, tiefe) => { const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); if (farbe) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, farbe, 0); if (tiefe) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tiefe, 0); return f; };
+const VOLL = 'void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.;gl_Position=vec4(p,0,1);}';
+let leer = null;
+function voll(p, ziel, b, h) { gl.bindVertexArray(leer); gl.bindFramebuffer(gl.FRAMEBUFFER, ziel); gl.viewport(0, 0, b, h); gl.useProgram(p.p); if (p.u.uB) gl.uniform2f(p.u.uB, b, h); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+function tex(p, n, o, t, art = gl.TEXTURE_2D) { if (!p.u[n]) return; gl.activeTexture(gl.TEXTURE0 + o); gl.bindTexture(art, t); gl.uniform1i(p.u[n], o); }
+// Netz auf die Karte laden
+function lade(N) {
+    const a = gl.createVertexArray(); gl.bindVertexArray(a); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, N.v.subarray(0, N.nv * 10), gl.STATIC_DRAW);
+    [[3, 0], [3, 12], [2, 24], [2, 32]].forEach(([n, o], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 40, o); });
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, N.i.subarray(0, N.ni), gl.STATIC_DRAW); gl.bindVertexArray(null);
+    return { a, n: N.ni, male() { gl.bindVertexArray(a); gl.drawElements(gl.TRIANGLES, N.ni, gl.UNSIGNED_INT, 0); } };
+}
+
+// ---------------------------------------------------------------- Bausteine der Schattierer
+const G_MATH = `const float PI=3.14159265;
+float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}
+float h12(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float h13(vec3 q){q=fract(q*.1031);q+=dot(q,q.zyx+31.32);return fract((q.x+q.y)*q.z);}
+float n3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(h13(i),h13(i+vec3(1,0,0)),f.x),mix(h13(i+vec3(0,1,0)),h13(i+vec3(1,1,0)),f.x),f.y),mix(mix(h13(i+vec3(0,0,1)),h13(i+vec3(1,0,1)),f.x),mix(h13(i+vec3(0,1,1)),h13(i+vec3(1)),f.x),f.y),f.z);}
+float sat(float x){return clamp(x,0.,1.);}
+`;
+const G_LICHT = G_MATH + `
+uniform mat4 uVPa,uLM;uniform vec3 uAuge,uLR,uAugeA;uniform vec4 uSW;uniform vec2 uB,uNF;uniform float uNr;
+uniform sampler2D uS,uAO,uZa,uFa;uniform samplerCube uEnv,uIrr;
+#ifndef SCHRITTE
+#define SCHRITTE 12
+#endif
+#define HELL 6.
+vec3 envB(vec3 F0,float r,float nv){vec4 q=r*vec4(-1,-.0275,-.572,.022)+vec4(1,.0425,1.04,-.04);float a=min(q.x*q.x,exp2(-9.28*nv))*q.x+q.y;vec2 ab=vec2(-1.04,1.04)*a+q.zw;return F0*ab.x+ab.y;}
+vec3 env(vec3 r,float rau){return textureLod(uEnv,r,rau*float(STUFEN-1)).rgb;}
+vec3 glanz(vec3 n,vec3 v,vec3 l,vec3 F0,float rau){vec3 h=normalize(v+l);float nl=sat(dot(n,l)),nv=max(dot(n,v),.02),nh=sat(dot(n,h)),a=rau*rau,a2=a*a,d=nh*nh*(a2-1.)+1.,k=(a+.0)*.5;
+    return (F0+(1.-F0)*pow(1.-sat(dot(v,h)),5.))*(a2/(PI*d*d+1e-6)*.25/((nl*(1.-k)+k)*(nv*(1.-k)+k)))*nl;}
+float schatten(vec3 p,vec3 n){p+=n*uSW.w;vec4 q=uLM*vec4(p,1.);vec3 s=q.xyz*.5+.5;if(any(lessThan(s,vec3(0)))||any(greaterThan(s,vec3(1))))return 1.;
+    float w=ign(gl_FragCoord.xy+5.588238*uNr)*6.28318,b=0.,k=0.,bi=.0006+fwidth(s.z)*.5;bi=min(bi,.004);
+    for(int i=0;i<8;i++){float r=sqrt((float(i)+.5)/8.),a=float(i)*2.39996+w;float d=textureLod(uS,s.xy+vec2(cos(a),sin(a))*r*uSW.y,0.).r;if(d<s.z-bi){b+=d;k++;}}
+    if(k<.5)return 1.;float pen=clamp((s.z-b/k)*uSW.z,uSW.x*1.3,uSW.y),o=0.;
+    for(int i=0;i<SCHRITTE;i++){float r=sqrt((float(i)+.5)/float(SCHRITTE)),a=float(i)*2.39996+w+1.;o+=step(s.z-bi,textureLod(uS,s.xy+vec2(cos(a),sin(a))*r*pen,0.).r);}
+    return o/float(SCHRITTE);}
+float zl(float d){return 2.*uNF.x*uNF.y/(uNF.y+uNF.x-(d*2.-1.)*(uNF.y-uNF.x));}
+vec2 altort(vec3 p){vec4 q=uVPa*vec4(p,1.);return q.xy/q.w*.5+.5;}
+float ao(vec3 p){vec2 q=altort(p);return any(greaterThan(abs(q-.5),vec2(.5)))?1.:textureLod(uAO,q,0.).r;}
+// Spiegelung im vorigen Bild: Strahl im Raum verfolgen, erster Treffer im Tiefenbild
+vec4 spiegel(vec3 p,vec3 r,float weit,float dick){float j=ign(gl_FragCoord.xy*1.31+3.7*uNr),t0=0.;
+    for(int i=0;i<SSR;i++){float t=(float(i)+.4+j*.9)/float(SSR);t=weit*t*t;vec4 q=uVPa*vec4(p+r*t,1.);vec2 s=q.xy/q.w*.5+.5;if(q.w<uNF.x||any(greaterThan(abs(s-.5),vec2(.5))))break;
+        float d=q.w-zl(textureLod(uZa,s,0.).r);if(d>.002*q.w&&d<dick+(t-t0)*1.2){float a=t0,b=t;for(int k=0;k<5;k++){float m=(a+b)*.5;q=uVPa*vec4(p+r*m,1.);s=q.xy/q.w*.5+.5;if(q.w>zl(textureLod(uZa,s,0.).r))b=m;else a=m;}
+            vec2 e=smoothstep(vec2(.5),vec2(.44),abs(s-.5));return vec4(min(textureLod(uFa,s,0.).rgb,vec3(8.)),e.x*e.y*smoothstep(1.,.7,t/weit));}t0=t;}return vec4(0);}
+float so(float a,float nv,float rau){return sat(pow(nv+a,exp2(-16.*rau-1.))-1.+a);}
+vec4 pack(vec3 c){c=max(c,0.);return vec4(c/(1.+max(c.r,max(c.g,c.b))/HELL),1.);}
+`;
+const F_AUFLOESEN = G_MATH + `uniform sampler2D uT,uZ;uniform vec2 uB,uNF;uniform vec4 uD;uniform float uNr;out vec4 aus;
+#define HELL 6.
+vec3 roh(vec2 q){vec3 c=textureLod(uT,q,0.).rgb;return c/max(1.-max(c.r,max(c.g,c.b))/HELL,.01);}
+float zl(float d){return 2.*uNF.x*uNF.y/(uNF.y+uNF.x-(d*2.-1.)*(uNF.y-uNF.x));}
+float kreis(float z){float k=uD.x*(1./uD.y-1./z);return clamp(sign(k)*max(abs(k)-uD.w,0.),-uD.z,uD.z);}     // Zerstreuungskreis in Bildhöhen: dünne Linse, Schärfe bei uD.y
+void main(){vec2 q=gl_FragCoord.xy/uB;vec3 c=roh(q);
+    if(uD.x>0.){float z=zl(textureLod(uZ,q,0.).r),k=kreis(z),w=ign(gl_FragCoord.xy+5.588238*uNr)*6.28318;vec3 s=c;float g=1.;vec2 f=vec2(uB.y/uB.x,1.);
+        for(int i=0;i<LINSE;i++){float r=sqrt((float(i)+.5)/float(LINSE)),a=float(i)*2.39996+w,R=r*uD.z;vec2 p=q+vec2(cos(a),sin(a))*R*f;float zi=zl(textureLod(uZ,p,0.).r),ki=abs(kreis(zi));
+            if(zi>z)ki=min(ki,abs(k)*1.6+.0004);float m=smoothstep(R-.0012,R+.0004,ki);m/=(1.+ki*ki*2e5*.02);vec3 x=roh(p);s+=x*m;g+=m;}
+        c=s/g;}
+    aus=vec4(c,1);}`;
+const F_AO = G_MATH + `uniform sampler2D uZ;uniform vec2 uB,uNF;uniform vec4 uK;uniform float uNr;out vec4 aus;
+float zl(float d){return 2.*uNF.x*uNF.y/(uNF.y+uNF.x-(d*2.-1.)*(uNF.y-uNF.x));}
+vec3 ort(vec2 q){float z=zl(textureLod(uZ,q,0.).r);return vec3((q*2.-1.)*uK.xy*z,-z);}
+void main(){vec2 q=gl_FragCoord.xy/uB,e=1./uB;vec3 p=ort(q);if(-p.z>uNF.y*.98){aus=vec4(1);return;}
+    vec3 a=ort(q+vec2(e.x,0))-p,b=p-ort(q-vec2(e.x,0)),c=ort(q+vec2(0,e.y))-p,d=p-ort(q-vec2(0,e.y));vec3 n=normalize(cross(abs(a.z)<abs(b.z)?a:b,abs(c.z)<abs(d.z)?c:d));
+    float R=uK.z,w=ign(gl_FragCoord.xy+5.588238*uNr),w2=fract(h12(gl_FragCoord.xy+17.)+uNr*.618034),o=0.;vec2 r=R/(-p.z*uK.xy)*.5;r*=min(1.,.18/max(r.y,1e-4));
+    for(int i=0;i<6;i++){float t=(float(i)+w)/6.*6.28318,h=0.;vec2 f=vec2(cos(t),sin(t))*r;for(int k=0;k<4;k++){float s=(float(k)+.15+w2*.85)/4.;s*=s;vec3 v=ort(q+f*s)-p;float l=length(v)+1e-5;h=max(h,(dot(n,v)/l-.06)*sat(1.5-1.5*l/R));}o+=h;}
+    aus=vec4(pow(sat(1.-o/6.*uK.w),1.25));}`;
+const F_WEICH = `uniform sampler2D uT,uZ;uniform vec2 uB,uNF;out vec4 aus;
+float zl(float d){return 2.*uNF.x*uNF.y/(uNF.y+uNF.x-(d*2.-1.)*(uNF.y-uNF.x));}
+void main(){vec2 e=1./uB,q=gl_FragCoord.xy/uB;float z=zl(textureLod(uZ,q,0.).r),s=0.,g=0.;for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){vec2 p=q+vec2(x,y)*e;float m=exp(-abs(zl(textureLod(uZ,p,0.).r)-z)/(z*.004+1e-4))+1e-3;s+=textureLod(uT,p,0.).r*m;g+=m;}aus=vec4(s/g);}`;
+const F_ZEIT = `uniform sampler2D uT,uAlt,uZ;uniform mat4 uIVP,uVPa;uniform vec2 uB;uniform float uA;out vec4 aus;
+vec3 y(vec3 c){c/=1.+max(c.r,max(c.g,c.b));return vec3(dot(c,vec3(.25,.5,.25)),c.r-c.b,dot(c,vec3(-.25,.5,-.25)));}
+vec3 z(vec3 c){float t=c.x-c.z;c=vec3(t+c.y*.5,c.x+c.z,t-c.y*.5);return c/max(1.-max(c.r,max(c.g,c.b)),.004);}
+void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec2 q=gl_FragCoord.xy/uB;vec3 c=texelFetch(uT,i,0).rgb;
+    if(uA<0.){aus=vec4(mix(texelFetch(uAlt,i,0).rgb,c,-uA),1);return;}                // Bild steht: echtes Mittel
+    float d=1.;vec3 a=vec3(0),b=a,k=y(c);ivec2 M=ivec2(uB)-1;for(int v=-1;v<=1;v++)for(int u=-1;u<=1;u++){ivec2 p=clamp(i+ivec2(u,v),ivec2(0),M);vec3 s=y(texelFetch(uT,p,0).rgb);a+=s;b+=s*s;d=min(d,texelFetch(uZ,p,0).r);}
+    a/=9.;b=sqrt(max(b/9.-a*a,0.))*1.35+.002;vec4 w=uIVP*vec4(q*2.-1.,d*2.-1.,1);w=uVPa*vec4(w.xyz/w.w,1);vec2 p=w.xy/w.w*.5+.5;
+    if(uA>=1.||any(greaterThan(abs(p-.5),vec2(.5)))){aus=vec4(c,1);return;}
+    vec2 e=p*uB,f=fract(e-.5),t=floor(e-.5)+.5;vec2 w0=f*(-.5+f*(1.-.5*f)),w1=1.+f*f*(-2.5+1.5*f),w2=f*(.5+f*(2.-1.5*f)),w3=f*f*(-.5+.5*f),w12=w1+w2,t0=(t-1.)/uB,t3=(t+2.)/uB,t12=(t+w2/w12)/uB;
+    vec3 h=textureLod(uAlt,vec2(t12.x,t0.y),0.).rgb*w12.x*w0.y+textureLod(uAlt,vec2(t0.x,t12.y),0.).rgb*w0.x*w12.y+textureLod(uAlt,t12,0.).rgb*w12.x*w12.y+textureLod(uAlt,vec2(t3.x,t12.y),0.).rgb*w3.x*w12.y+textureLod(uAlt,vec2(t12.x,t3.y),0.).rgb*w12.x*w3.y;
+    h/=w12.x*w0.y+w0.x*w12.y+w12.x*w12.y+w3.x*w12.y+w12.x*w3.y;vec3 H=clamp(y(max(h,0.)),a-b,a+b);aus=vec4(max(z(mix(H,k,uA)),0.),1);}`;
+const F_KLEIN = `uniform sampler2D uT;uniform vec2 uB,uE;uniform float uX;out vec4 aus;vec3 t(vec2 p){vec3 c=textureLod(uT,p,0.).rgb;return uX>0.?c/(1.+max(c.r,max(c.g,c.b))/uX):c;}
+void main(){vec2 q=gl_FragCoord.xy/uB,e=uE;aus=vec4(t(q)*.25+(t(q+e*vec2(1,1))+t(q+e*vec2(-1,1))+t(q+e*vec2(1,-1))+t(q-e))*.125+(t(q+e*vec2(2,0))+t(q-e*vec2(2,0))+t(q+e*vec2(0,2))+t(q-e*vec2(0,2)))*.0625,1);}`;
+const F_GROSS = `uniform sampler2D uT;uniform vec2 uB,uE;uniform float uX;out vec4 aus;vec3 t(vec2 p){return textureLod(uT,p,0.).rgb;}
+void main(){vec2 q=gl_FragCoord.xy/uB,e=uE;aus=vec4((t(q)*4.+(t(q+vec2(e.x,0))+t(q-vec2(e.x,0))+t(q+vec2(0,e.y))+t(q-vec2(0,e.y)))*2.+t(q+e)+t(q-e)+t(q+vec2(e.x,-e.y))+t(q+vec2(-e.x,e.y)))/16.*uX,1);}`;
+const F_FERTIG = G_MATH + `uniform sampler2D uT,uG;uniform vec2 uB;uniform vec4 uF;uniform float uGl;out vec4 aus;
+vec3 film(vec3 x){                                                  // Filmkurve mit Entsättigung der Lichter (AgX-Näherung)
+    x=mat3(.842479062253094,.0423282422610123,.0423756549057051,.0784335999999992,.878468636469772,.0784336,.0792237451477643,.0791661274605434,.879142973793104)*max(x,0.);
+    x=clamp((log2(max(x,1e-6))+12.47393)/(4.026069+12.47393),0.,1.);vec3 a=x*x,b=a*a;x=15.5*b*a-40.14*b*x+31.96*b-6.868*a*x+.4298*a+.1191*x-.00232;return x;}
+vec3 zurueck(vec3 x){return max(mat3(1.19687900512017,-.0528968517574562,-.0529716355144438,-.0980208811401368,1.15190312990417,-.0980434501171241,-.0990297440797205,-.0989611768448433,1.15107367264116)*x,0.);}
+FARBE
+void main(){vec2 q=gl_FragCoord.xy/uB;vec3 c=textureLod(uT,q,0.).rgb,e=vec3(1./uB,0);
+    vec3 s=(textureLod(uT,q+e.xz,0.).rgb+textureLod(uT,q-e.xz,0.).rgb+textureLod(uT,q+e.zy,0.).rgb+textureLod(uT,q-e.zy,0.).rgb)*.25;c=max(c+(c-s)*uF.w*.5,min(c,s)*.8);
+    c=mix(c,textureLod(uG,q,0.).rgb,uGl);vec2 m=(q-.5)*vec2(min(uB.x/uB.y,1.4),1.);c*=mix(1.,1./(1.+dot(m,m)*dot(m,m)*6.),uF.z);
+    c=farbe(film(c*uF.x),q);aus=vec4(c+(h12(gl_FragCoord.xy)+h12(gl_FragCoord.xy*1.7+9.)-1.)/255.,1);}`;
+
+// Umgebung: Szene liefert vec3 umwelt(vec3 d); daraus Würfel mit GGX-gefilterten Stufen und ein Würfel für diffuses Licht
+const STUFEN = 7, ENVK = 256;
+function umgebung(quell) {
+    const FL = [[[1, 0, 0], [0, 0, -1], [0, -1, 0]], [[-1, 0, 0], [0, 0, 1], [0, -1, 0]], [[0, 1, 0], [1, 0, 0], [0, 0, 1]], [[0, -1, 0], [1, 0, 0], [0, 0, -1]], [[0, 0, 1], [1, 0, 0], [0, -1, 0]], [[0, 0, -1], [-1, 0, 0], [0, -1, 0]]];
+    const R = 'uniform vec3 uX,uY,uZ;uniform vec2 uB;out vec4 aus;vec3 ri(vec2 o){vec2 q=(gl_FragCoord.xy+o)/uB*2.-1.;return normalize(uZ+uX*q.x+uY*q.y);}\n';
+    const HAM = G_MATH + R + `uniform samplerCube uT;uniform float uR;vec2 ham(int i,int n){uint b=uint(i);b=(b<<16)|(b>>16);b=((b&0x55555555u)<<1)|((b&0xAAAAAAAAu)>>1);b=((b&0x33333333u)<<2)|((b&0xCCCCCCCCu)>>2);b=((b&0x0F0F0F0Fu)<<4)|((b&0xF0F0F0F0u)>>4);b=((b&0x00FF00FFu)<<8)|((b&0xFF00FF00u)>>8);return vec2((float(i)+.5)/float(n),float(b)*2.3283064365386963e-10);}\n`;
+    const p0 = programm(VOLL, G_MATH + R + quell + '\nvoid main(){vec3 c=vec3(0);for(int i=0;i<4;i++)c+=min(umwelt(ri(vec2(i&1,i>>1)*.5-.25)),vec3(60.));aus=vec4(c*.25,1);}');
+    const p1 = programm(VOLL, HAM + `void main(){vec3 n=ri(vec2(0)),a=normalize(cross(abs(n.y)<.9?vec3(0,1,0):vec3(1,0,0),n)),b=cross(n,a),c=vec3(0);float g=0.,al=uR*uR,a2=al*al;
+        for(int i=0;i<64;i++){vec2 x=ham(i,64);float ct=sqrt((1.-x.y)/(1.+(a2-1.)*x.y)),st=sqrt(1.-ct*ct),f=6.28318*x.x;vec3 h=a*(cos(f)*st)+b*(sin(f)*st)+n*ct,l=2.*dot(n,h)*h-n;float nl=dot(n,l);if(nl<=0.)continue;
+        float d=ct*ct*(a2-1.)+1.,pdf=a2/(PI*d*d)*.25,lod=.5*log2(6.*${ENVK}.*${ENVK}./(64.*pdf*4.*PI))+.7;c+=min(textureLod(uT,l,max(lod,0.)).rgb,vec3(40.))*nl;g+=nl;}aus=vec4(c/g,1);}`);
+    const p2 = programm(VOLL, HAM + `void main(){vec3 n=ri(vec2(0)),a=normalize(cross(abs(n.y)<.9?vec3(0,1,0):vec3(1,0,0),n)),b=cross(n,a),c=vec3(0);for(int i=0;i<96;i++){vec2 x=ham(i,96);float r=sqrt(x.y),f=6.28318*x.x;c+=textureLod(uT,a*(cos(f)*r)+b*(sin(f)*r)+n*sqrt(1.-x.y),4.5).rgb;}aus=vec4(c/96.,1);}`);
+    const wuerfel = (k, st) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_CUBE_MAP, t); gl.texStorage2D(gl.TEXTURE_CUBE_MAP, st, gl.RGBA16F, k, k); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, st > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR); return t; };
+    const f = gl.createFramebuffer(), male = (p, t, k, st, quelle, r) => { gl.useProgram(p.p); if (quelle) tex(p, 'uT', 0, quelle, gl.TEXTURE_CUBE_MAP); if (p.u.uR) gl.uniform1f(p.u.uR, r); gl.bindVertexArray(leer); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, k, k); gl.uniform2f(p.u.uB, k, k);
+        FL.forEach(([z, x, y], i) => { gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, t, st); gl.uniform3fv(p.u.uX, x); gl.uniform3fv(p.u.uY, y); gl.uniform3fv(p.u.uZ, z); gl.drawArrays(gl.TRIANGLES, 0, 3); }); };
+    gl.disable(gl.DEPTH_TEST); const roh = wuerfel(ENVK, 9), E = wuerfel(ENVK, STUFEN), I = wuerfel(16, 1);
+    male(p0, roh, ENVK, 0); gl.bindTexture(gl.TEXTURE_CUBE_MAP, roh); gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
+    male(p0, E, ENVK, 0); for (let s = 1; s < STUFEN; s++) male(p1, E, ENVK >> s, s, roh, s / (STUFEN - 1)); male(p2, I, 16, 0, roh);
+    gl.deleteTexture(roh); gl.deleteFramebuffer(f); return { E, I };
+}
+
+// ---------------------------------------------------------------- Bildaufbau: Schatten, Hauptbild (MSAA), Umgebungsverdeckung, Schärfentiefe, zeitliches Mittel, Lichthof, Film
+// Szene X liefert: laden(), kamera(), male(art, setze), fest() und die Werte ao, linse, schatten, film, hof
+const Bild = {
+    nr: 0, zahl: 0, B: 2, H: 2, Z: null, VPa: null, kamAlt: '', sNeu: true, schatten: 0,
+    aufbau(X) {
+        if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error('keine Gleitkomma-Ziele');
+        leer = gl.createVertexArray(); this.X = X; this.Z = null; this.VPa = null; this.zahl = 0; this.sNeu = true;
+        this.p = { auf: programm(VOLL, `#define LINSE ${X.linsentakt || 22}\n` + F_AUFLOESEN), ao: programm(VOLL, F_AO), weich: programm(VOLL, F_WEICH), zeit: programm(VOLL, F_ZEIT), klein: programm(VOLL, F_KLEIN), gross: programm(VOLL, F_GROSS),
+            fertig: programm(VOLL, F_FERTIG.replace('FARBE', X.farbe || 'vec3 farbe(vec3 c,vec2 q){return zurueck(c);}')) };
+        const k = this.sk = X.schattenkarte || 2048; this.tS = textur(k, k, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.NEAREST); this.fS = rahmen(null, this.tS); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
+        this.env = umgebung(X.umwelt); X.laden();
+    },
+    groesse(B, H) {
+        this.B = B; this.H = H; if (this.Z) { for (const t of this.Z.t) gl.deleteTexture(t); for (const f of this.Z.f) gl.deleteFramebuffer(f); for (const r of this.Z.r) gl.deleteRenderbuffer(r); }
+        const Z = this.Z = { t: [], f: [], r: [] }, T = t => (Z.t.push(t), t), F = f => (Z.f.push(f), f);
+        const tiefe = () => T(textur(B, H, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.NEAREST));
+        Z.farbe = T(hdr(B, H)); Z.tiefe = tiefe(); Z.fr = F(rahmen(Z.farbe, Z.tiefe));
+        for (const ms of [Math.min(this.X.ms ?? (Lauf.stufe < .75 ? 2 : 4), gl.getParameter(gl.MAX_SAMPLES)), 0]) {      // kann die Karte die Tiefe nicht auflösen: ohne MSAA, das zeitliche Mittel glättet
+            while (gl.getError()); Z.ms = ms;
+            const f = F(gl.createFramebuffer()); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+            for (const [i, a] of [[gl.RGBA16F, gl.COLOR_ATTACHMENT0], [gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT]]) { const r = gl.createRenderbuffer(); Z.r.push(r); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, Z.ms, i, B, H); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, a, gl.RENDERBUFFER, r); }
+            Z.fm = f; this.blit(Z); if (!gl.getError() && gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) break;
+        }
+        Z.mitte = T(hdr(B, H)); Z.fmi = F(rahmen(Z.mitte)); Z.h = [0, 1].map(() => { const t = T(hdr(B, H)); return { t, f: F(rahmen(t)) }; });
+        const ab = B + 1 >> 1, ah = H + 1 >> 1; Z.ab = ab; Z.ah = ah; const r8 = () => { const t = T(textur(ab, ah, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR)); return { t, f: F(rahmen(t)) }; }; Z.a = [r8(), r8()];
+        gl.bindFramebuffer(gl.FRAMEBUFFER, Z.a[1].f); gl.clearColor(1, 1, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+        Z.g = []; for (let b = B >> 1, h = H >> 1, i = 0; i < 6 && b > 3 && h > 3; i++, b >>= 1, h >>= 1) { const t = T(hdr(b, h)), u = T(hdr(b, h)); Z.g.push({ b, h, t, f: F(rahmen(t)), u, fu: F(rahmen(u)) }); }
+        this.zahl = 0; this.VPa = null;
+    },
+    blit(Z) { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, Z.fm); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, Z.fr); gl.blitFramebuffer(0, 0, this.B, this.H, 0, 0, this.B, this.H, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST); },
+    // ruhig = weder Kamera noch Szene bewegt sich; dann echtes Mittel über viele Teilbilder
+    teil(ruhig) {
+        const { X, Z, B, H, p } = this, k = X.kam, jx = (this.nr * .7548777 + .5) % 1 - .5, jy = (this.nr * .5698403 + .5) % 1 - .5; this.nr = (this.nr + 1) % 8192;
+        const V = blick(k.O, k.Z, k.oben), P0 = linse(k.tan, B / H, k.n, k.w), VP0 = mal(P0, V), VP = mal(linse(k.tan, B / H, k.n, k.w, jx * 2 / B, jy * 2 / H), V), alt = this.VPa || VP0;
+        const L = X.licht, LV = blick(plus(L.ziel, norm(L.r), L.weit), L.ziel, Math.abs(norm(L.r)[1]) > .95 ? [0, 0, -1] : [0, 1, 0]), LM = mal(parallel(L.b, L.b, .01, L.weit * 2), LV); this.LM = LM; this.VP = VP0; this.V = V;
+        const setze = q => { const u = q.u; gl.useProgram(q.p); if (u.uVP) gl.uniformMatrix4fv(u.uVP, false, VP); if (u.uVPa) gl.uniformMatrix4fv(u.uVPa, false, alt); if (u.uLM) gl.uniformMatrix4fv(u.uLM, false, LM); if (u.uAuge) gl.uniform3fv(u.uAuge, k.O); if (u.uLR) gl.uniform3fv(u.uLR, norm(L.r)); if (u.uV) gl.uniformMatrix4fv(u.uV, false, V);
+            if (u.uSW) gl.uniform4f(u.uSW, 1 / this.sk, L.gross / (2 * L.b) * L.maxi, L.gross * L.weit * 2 / (2 * L.b), L.abheben || L.b * 3 / this.sk); if (u.uB) gl.uniform2f(u.uB, B, H); if (u.uNF) gl.uniform2f(u.uNF, k.n, k.w); if (u.uNr) gl.uniform1f(u.uNr, this.nr % 64);
+            if (u.uIVP) gl.uniformMatrix4fv(u.uIVP, false, kehr(VP));
+            tex(q, 'uS', 0, this.tS); tex(q, 'uAO', 1, Z.a[1].t); tex(q, 'uZa', 2, Z.tiefe); tex(q, 'uFa', 3, Z.h[0].t); tex(q, 'uEnv', 4, this.env.E, gl.TEXTURE_CUBE_MAP); tex(q, 'uIrr', 5, this.env.I, gl.TEXTURE_CUBE_MAP); };
+        gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true); gl.clearDepth(1);
+        if (this.sNeu || !X.schattenfest) { gl.bindFramebuffer(gl.FRAMEBUFFER, this.fS); gl.viewport(0, 0, this.sk, this.sk); gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2); X.male('schatten', setze); gl.disable(gl.POLYGON_OFFSET_FILL); this.sNeu = false; }
+        // das Hauptbild liest Tiefe und Farbe des vorigen Bildes; darum erst in den eigenen Puffer (MSAA), dann auflösen
+        
+        gl.bindFramebuffer(gl.FRAMEBUFFER, Z.fm); gl.viewport(0, 0, B, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); if (X.vorab) {                                             // erst nur die Tiefe: verdeckte Flächen werden danach nicht mehr schattiert
+            gl.colorMask(false, false, false, false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1); X.male('schatten', w => { setze(w); gl.uniformMatrix4fv(w.u.uLM, false, VP); }); gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true); gl.depthFunc(gl.LEQUAL);
+        }
+        X.male('bild', setze); this.blit(Z);
+        gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(true);
+        const q = p.auf, s = X.linse || [0, 1, 0, 0]; gl.useProgram(q.p); tex(q, 'uT', 0, Z.farbe); tex(q, 'uZ', 1, Z.tiefe); gl.uniform2f(q.u.uNF, k.n, k.w); gl.uniform4f(q.u.uD, ...s); gl.uniform1f(q.u.uNr, this.nr % 64); voll(q, Z.fmi, B, H);
+        if (X.ao) { gl.useProgram(p.ao.p); tex(p.ao, 'uZ', 0, Z.tiefe); gl.uniform2f(p.ao.u.uNF, k.n, k.w); gl.uniform4f(p.ao.u.uK, k.tan * B / H, k.tan, X.ao[0], X.ao[1]); gl.uniform1f(p.ao.u.uNr, this.nr % 64); voll(p.ao, Z.a[0].f, Z.ab, Z.ah);
+            gl.useProgram(p.weich.p); tex(p.weich, 'uT', 0, Z.a[0].t); tex(p.weich, 'uZ', 1, Z.tiefe); gl.uniform2f(p.weich.u.uNF, k.n, k.w); voll(p.weich, Z.a[1].f, Z.ab, Z.ah); }
+        this.zahl = ruhig ? this.zahl + 1 : Math.min(this.zahl + 1, 10); const a = !this.VPa || this.zahl < 2 ? 1 : ruhig ? -1 / this.zahl : Math.max(1 / this.zahl, X.traege || .1);
+        gl.useProgram(p.zeit.p); tex(p.zeit, 'uT', 0, Z.mitte); tex(p.zeit, 'uAlt', 1, Z.h[0].t); tex(p.zeit, 'uZ', 2, Z.tiefe); gl.uniformMatrix4fv(p.zeit.u.uIVP, false, kehr(VP)); gl.uniformMatrix4fv(p.zeit.u.uVPa, false, alt); gl.uniform1f(p.zeit.u.uA, a); voll(p.zeit, Z.h[1].f, B, H); Z.h.reverse();
+        this.VPa = VP0;
+    },
+    ausgabe() {
+        const { X, Z, B, H, p } = this, G = Z.g; let t = Z.h[0].t, b = B, h = H;
+        gl.useProgram(p.klein.p); G.forEach((g, i) => { tex(p.klein, 'uT', 0, t); gl.uniform2f(p.klein.u.uE, 1 / b, 1 / h); gl.uniform1f(p.klein.u.uX, i ? 0 : 30); voll(p.klein, g.f, g.b, g.h); t = g.t; b = g.b; h = g.h; });
+        // aufwärts: jede Stufe = eigene Stufe + geglättete gröbere
+        gl.useProgram(p.gross.p);
+        for (let i = G.length - 2; i >= 0; i--) { const g = G[i], c = G[i + 1], q = i === G.length - 2 ? c.t : c.u; gl.disable(gl.BLEND); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, g.f); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, g.fu); gl.blitFramebuffer(0, 0, g.b, g.h, 0, 0, g.b, g.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+            gl.enable(gl.BLEND); gl.blendColor(0, 0, 0, .62); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA); gl.useProgram(p.gross.p); tex(p.gross, 'uT', 0, q); gl.uniform2f(p.gross.u.uE, 1 / c.b, 1 / c.h); gl.uniform1f(p.gross.u.uX, 1); voll(p.gross, g.fu, g.b, g.h); }
+        gl.disable(gl.BLEND); const q = p.fertig; gl.useProgram(q.p); tex(q, 'uT', 0, Z.h[0].t); tex(q, 'uG', 1, G[0].u); gl.uniform4f(q.u.uF, ...X.film); gl.uniform1f(q.u.uGl, X.hof ?? .06); voll(q, null, B, H);
+    }
+};
+
+// ---------------------------------------------------------------- Ablauf: Auflösung, Taktung, Schlaf, Kontextverlust
+const Lauf = { stufe: 1, mittel: 16, letzte: 0, t: 0, wach: false, handle: 0, reif: 0 };
+function starte(X) {
+    let verloren = false, zb = 0, zh = 0, folge = 0, vorher = 0, fest = false; const REIF = PARAM.has('n') ? +PARAM.get('n') : RUHE ? 40 : 48;
+    const messen = () => {
+        const b = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight, d = Math.min(devicePixelRatio || 1, X.dichte || 1.5, 1900 / Math.max(b, h) * 1.25) * Lauf.stufe, pb = Math.max(8, Math.round(b * d)), ph = Math.max(8, Math.round(h * d));
+        if (pb === zb && ph === zh) return; zb = el.width = pb; zh = el.height = ph; X.groesse(b, h); Bild.groesse(pb, ph); Lauf.reif = 0;
+    };
+    const takt = jetzt => {
+        Lauf.handle = 0; if (verloren || document.hidden) { Lauf.wach = false; return; }
+        const roh = jetzt - Lauf.letzte; Lauf.letzte = jetzt; const dt = klemm(roh / 1000, .001, 1 / 24);
+        if (roh < 400 && !RUHE) {                                  // Bildzeit messen; dauerhaft zu langsam: eine Stufe weniger Auflösung
+            Lauf.mittel += (roh - Lauf.mittel) * .06; folge++;
+            if (folge === 60 && vorher) { if (Lauf.mittel > vorher * .93) { Lauf.stufe /= .84; fest = true; messen(); } vorher = 0; }   // brachte nichts: zurück und dabei bleiben
+            if (folge > 75 && !fest && Lauf.mittel > 22 && Lauf.stufe > .42) { vorher = Lauf.mittel; Lauf.stufe *= .84; folge = 0; messen(); }
+        }
+        let regt = false; if (!RUHE) { Lauf.t += dt; regt = X.schritt(dt, Lauf.t); }
+        if (regt) Lauf.reif = 0;
+        if (Lauf.reif < REIF) { Bild.teil(!regt); Lauf.reif++; if (!RUHE || Lauf.reif === 1 || Lauf.reif % 2 === 0 || Lauf.reif >= REIF) Bild.ausgabe(); document.documentElement.classList.add("da"); if (RUHE) el.style.transition = "none"; }
+        if (Lauf.reif < REIF || !RUHE && X.wartet()) Lauf.handle = requestAnimationFrame(takt); else Lauf.wach = false;
+    };
+    Lauf.wecke = () => { if (!Lauf.wach && gl) { Lauf.wach = true; Lauf.letzte = performance.now() - 16; Lauf.handle = requestAnimationFrame(takt); } };
+    const auf = () => { X.vorbereiten(); Bild.aufbau(X); zb = 0; messen(); };
+    try { gl = el.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' }); if (!gl) throw new Error('kein WebGL2'); auf(); if (MOMENT) { X.moment(MOMENT); X.stand(); } }
+    catch (f) { console.error(f); gl = null; document.documentElement.classList.add('ohne-gl'); if (PARAM.has('fehler')) document.body.insertAdjacentHTML('beforeend', '<pre style="position:fixed;inset:0;overflow:auto;background:#fff;color:#000;font:11px monospace;white-space:pre-wrap">' + String(f.stack || f).replace(/</g, '&lt;') + '</pre>'); return; }
+    addEventListener('resize', () => { if (!verloren) { messen(); Lauf.wecke(); } }); if (window.ResizeObserver) new ResizeObserver(() => { if (!verloren) { messen(); Lauf.wecke(); } }).observe(el);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { Lauf.wach = false; Lauf.wecke(); } });
+    el.addEventListener('webglcontextlost', e => { e.preventDefault(); verloren = true; cancelAnimationFrame(Lauf.handle); Lauf.wach = false; });
+    el.addEventListener('webglcontextrestored', () => { verloren = false; auf(); Lauf.wecke(); });
+    eingabe((...a) => { X.zeig(...a); Lauf.wecke(); }); Lauf.wecke();
+}
+// Zeiger, mehrere Finger, Tastatur. rufe(id, x, y, art): x, y in 0..1 (y nach unten); art = 'zieh' | 'druck' | 'los' | 'ende' | 'gross'
+function eingabe(rufe) {
+    const wo = e => { const r = el.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; }, ab = new Map();
+    el.addEventListener('pointermove', e => { const [x, y] = wo(e); rufe(e.pointerId, x, y, 'zieh', ab.has(e.pointerId)); const s = ab.get(e.pointerId); if (s && Math.hypot(e.clientX - s[0], e.clientY - s[1]) > 12) s[2] = 1; });
+    el.addEventListener('pointerdown', e => { const [x, y] = wo(e); ab.set(e.pointerId, [e.clientX, e.clientY, 0, e.timeStamp]); try { el.setPointerCapture(e.pointerId); } catch (f) { /* egal */ } rufe(e.pointerId, x, y, 'druck'); });
+    const hoch = e => { const [x, y] = wo(e), s = ab.get(e.pointerId); ab.delete(e.pointerId); if (s && !s[2] && e.type === 'pointerup' && e.timeStamp - s[3] < 400) rufe(e.pointerId, x, y, 'gross'); rufe(e.pointerId, x, y, e.pointerType === 'mouse' ? 'los' : 'ende'); };
+    el.addEventListener('pointerup', hoch); el.addEventListener('pointercancel', hoch); el.addEventListener('pointerleave', e => { if (!ab.has(e.pointerId)) rufe(e.pointerId, .5, .5, 'ende'); });
+    for (const n of ['touchstart', 'touchmove', 'gesturestart', 'contextmenu']) el.addEventListener(n, e => e.preventDefault(), { passive: false });
+    let kx = .5, ky = .5, uhr = 0;
+    el.addEventListener('keydown', e => {
+        const s = e.shiftKey ? .08 : .03, r = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key];
+        if (r) { kx = klemm(kx + r[0], .02, .98); ky = klemm(ky + r[1] * 1.5, .02, .98); } else if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault(); rufe(-1, kx, ky, r ? 'zieh' : 'gross', true); clearTimeout(uhr); uhr = setTimeout(() => rufe(-1, kx, ky, 'ende'), 1400);
+    });
+}
+
+const SATZBREITE = .80;
+const STEIN = 0, BRONZE = 1, KRANZ = 2, MESSING = 3, STAHL = 4, ZAHN = 5, TAU = 2 * Math.PI;
+const RC = .79, TEIL = 1.85, STUFE = .16, STELLEN = 12, HOCH = STUFE * 10, SCHRITT = TAU / 10;
+let zwei = false, WERK = null;
+function zahnkranz(N, n, r0, r1, y0, y1, k0 = 1) {                  // Stirnrad; k0 < 1: Kegelrad, unteres Ende kleiner
+    const ring = (y, k) => { const p = []; for (let i = 0; i < n; i++) for (const [t, r] of [[-.30, r0], [-.16, r1], [.16, r1], [.30, r0]]) { const a = (i + t) / n * TAU; p.push([Math.sin(a) * r * k, y, Math.cos(a) * r * k]); } return p; }, A = ring(y0, k0), B = ring(y1, 1), m = A.length;
+    for (let i = 0; i < m; i++) { const j = (i + 1) % m, e = minus(A[j], A[i]), f = minus(B[i], A[i]), nn = norm(kreuz(e, f)); N.vier(N.ecke(A[i], nn), N.ecke(A[j], nn), N.ecke(B[j], nn), N.ecke(B[i], nn)); }
+    for (const [P, s, y] of [[A, -1, y0], [B, 1, y1]]) { const c = N.ecke([0, y, 0], [0, s, 0]), q = P.map(p => N.ecke(p, [0, s, 0])); for (let i = 0; i < m; i++) N.drei(c, q[i], q[(i + 1) % m]); }
+}
+const SCHRAUBE = [...profil([[.040, 0], [.040, .022], [.032, .034], [0, .036]], .008, 3)], ort = (x, y, z) => [[1, 0, 0], [0, 1, 0], [0, 0, 1], [x, y, z]], vorn = (x, y, z) => [[1, 0, 0], [0, 0, 1], [0, -1, 0], [x, y, z]], liegend = (x, y, z) => [[0, 1, 0], [1, 0, 0], [0, 0, -1], [x, y, z]];
+function baue(z) {
+    saat = 5; const N = new Netz(), S = satz(z, .215, .18), G = WERK = { S, z, saeulen: [], hebel: [], dreher: [], achsen: new Float32Array(80 * 4) }; let id = 1; const neu = (a, b, art) => { G.achsen.set([a, b, 0, art], id * 4); return id++; };
+    const reihen = z ? [['D', 'K'], ['M', 'N']] : [['D', 'K', 'M', 'N']], n = z ? 2 : 4, bb = (n - 1) * TEIL, hs = STELLEN * STUFE, decks = z ? [1.11, -1.11] : [0];
+    decks.forEach((my, r) => reihen[r].forEach((c, k) => {
+        const x = -bb / 2 + k * TEIL, l = S.z.find(q => q.c === c), s = { x, my, l, rad: [], w: new Float64Array(STELLEN), v: new Float64Array(STELLEN) }; G.saeulen.push(s); const si = G.saeulen.length - 1;
+        for (let i = 0; i < STELLEN; i++) { const y = my - hs / 2 + (i + .5) * STUFE, q = neu(x, 0, 0); s.rad.push(q); N.id = q; N.in(ort(x, y, 0), () => {
+            N.m = KRANZ + 10 * (si + 1); const p = profil([[RC - .10, -.066], [RC, -.066], [RC, .072], [RC - .10, .072]], .0055, 2); const a0 = N.nv; N.drehe(p, 128); for (let e = a0; e < N.nv; e++) N.v[e * 10 + 7] = (N.v[e * 10 + 1] - my) / HOCH;
+            N.m = ZAHN; zahnkranz(N, 72, RC - .052, RC - .020, -.087, -.067); }); }
+        N.id = 0; N.m = STAHL; N.in(ort(x, my, 0), () => N.drehe(profil([[.11, -hs / 2 - .12], [.11, hs / 2 + .12]], .001, 1), 24));
+        N.m = MESSING; for (const e of [-1, 1]) N.in(ort(x, my + e * (hs / 2 + .045), 0), () => N.drehe(profil([[0, -.045], [RC * .80, -.045], [RC * .80, .045], [0, .045]], .012, 3), 72));
+    }));
+    // Übertragswellen mit Hebeln als Wendel
+    decks.forEach(my => { for (let k = 0; k <= n; k++) { const x = -bb / 2 + (k - .5) * TEIL, zz = k === 0 || k === n ? .05 : .30, q = neu(x, zz, 0), H = hs / 2 + .10; G.hebel.push({ id: q, k, my, w: 0 }); N.id = q; N.in(ort(x, my, zz), () => {
+        N.m = STAHL; N.drehe(profil([[.030, -H], [.030, H]], .001, 1), 18);
+        for (let i = 0; i < STELLEN; i++) { const y = -hs / 2 + (i + .5) * STUFE, a = -i / STELLEN * TAU, T = [[Math.cos(a), 0, -Math.sin(a)], [0, 1, 0], [Math.sin(a), 0, Math.cos(a)], [0, y, 0]]; N.in([T[0], T[1], T[2], plus(N.T[3], [0, y, 0])], () => { N.m = MESSING; N.drehe(profil([[.031, -.040], [.058, -.040], [.058, .040], [.031, .040]], .006, 2), 20); N.tafel([[[-.026, .03], [-.040, .135], [-.022, .165], [.030, .160], [.046, .13], [.026, .03]]], -.012, .012, .006); N.m = STAHL; N.in([N.T[0], N.T[1], N.T[2], plus(N.T[3], N.T[2], .13)], () => N.drehe(profil([[.012, -.03], [.012, .03], [0, .03]], .003, 2), 12)); }); } }); } });
+    // Gestell: gegossene Platten, Säulen, Antriebswelle mit Kegelrädern
+    N.id = 0; const oben = decks[0] + hs / 2 + .09, unten = decks[decks.length - 1] - hs / 2 - .09, br = bb / 2 + RC + .42, plattenY = [oben + .07, unten - .07, ...(z ? [0] : [])]; G.oben = oben; G.unten = unten;
+    for (const y of plattenY) { N.m = BRONZE; N.quader([0, y, -.10], [br, .07, .98], .022); N.quader([0, y, .905], [br + .035, .043, .02], .012); N.m = STAHL; for (let i = 0; i < n * 3 + 1; i++) { const x = -br + .16 + i / (n * 3) * (2 * br - .32); N.in(vorn(x, y, .925), () => { N.m = MESSING; N.drehe(SCHRAUBE, 18); }); }
+        N.m = MESSING; for (const s of G.saeulen.slice(0, n)) for (const e of [1, -1]) N.in(ort(s.x, y + e * .07, 0), () => N.drehe(profil([[.24, 0], [.24, e * .02], [.17, e * .045], [.11, e * .045]].slice()[0] && (e > 0 ? [[.24, 0], [.24, .022], [.17, .05], [.11, .05]] : [[.11, -.05], [.17, -.05], [.24, -.022], [.24, 0]]), .008, 3), 48)); }
+    for (const x of [-br + .10, br - .10]) for (const zz of [.62, -.80]) { N.m = BRONZE; const H = oben - unten; N.in(ort(x, unten, zz), () => N.drehe(profil([[.105, 0], [.105, .05], [.062, .12], [.050, .22], [.044, H / 2], [.050, H - .22], [.062, H - .12], [.105, H - .05], [.105, H]], .03, 4), 40)); }
+    N.m = BRONZE; const uy = unten - .14; N.quader([0, uy - .13, -.10], [br + .05, .13, 1.04], .03); for (let i = 0; i < n * 2; i++) { const w = (br * 2 - .3) / (n * 2), x = -br + .15 + (i + .5) * w; N.quader([x, uy - .13, .945], [w / 2 - .06, .075, .012], .010); } N.quader([0, uy - .30, -.10], [br + .14, .045, 1.13], .022); G.tisch = uy - .345;
+    const wy = oben + .14 + .56, welle = neu(wy, 0, 1); G.welle = welle; N.id = welle; N.m = STAHL; N.in(liegend(0, wy, 0), () => N.drehe(profil([[.052, -br - 1.5], [.052, br + 1.5]], .001, 1), 28));
+    for (const s of G.saeulen.slice(0, n)) {
+        N.id = welle; N.m = ZAHN; N.in(liegend(s.x - .36, wy, 0), () => { zahnkranz(N, 30, .300, .355, -.07, .07, 1.0); N.m = MESSING; N.drehe(profil([[.052, .07], [.14, .07], [.14, .20], [.052, .20]], .012, 3), 40); N.drehe(profil([[.25, .070], [.25, .082], [.19, .082], [.19, .070]], .004, 2), 64); }); N.m = ZAHN; N.in(liegend(s.x - .29, wy, 0), () => zahnkranz(N, 30, .300, .355, .0, .001, .8));
+        const kr = neu(s.x, 0, 0); G.dreher.push(kr); N.id = kr; N.in(ort(s.x, wy - .36, 0), () => { N.m = ZAHN; zahnkranz(N, 30, .305, .360, -.07, .045, 1.0); N.m = MESSING; N.drehe(profil([[.052, .045], [.13, .045], [.13, .15], [.052, .15]], .012, 3), 40); N.m = STAHL; N.drehe(profil([[.07, -.3], [.07, -.05]], .001, 1), 24); });
+    }
+    N.id = 0; for (let k = 0; k <= n; k++) { const x = -bb / 2 + (k - .5) * TEIL + .10; N.m = BRONZE; N.in(vorn(x, oben + .14, .06), () => {}); N.quader([x, oben + .14 + .22, 0], [.075, .24, .15], .03); N.quader([x, oben + .14 + .03, 0], [.13, .03, .30], .012); N.m = MESSING; N.in(liegend(x, wy, 0), () => N.drehe(profil([[.052, -.11], [.125, -.11], [.125, .11], [.052, .11]], .014, 3), 40)); N.m = STAHL; for (const e of [-1, 1]) N.in(ort(x, oben + .20, e * .23), () => N.drehe(SCHRAUBE, 18)); }
+    // zweite Reihe dahinter, nur Räder
+    for (let k = -1; k <= n; k++) { const x = -bb / 2 + (k + .5) * TEIL; for (const my of decks) N.in(ort(x, my, -2.05), () => { N.m = KRANZ; for (let i = 0; i < STELLEN; i++) { const y = -hs / 2 + (i + .5) * STUFE; N.in(ort(x, my + y, -2.05), () => { const a0 = N.nv; N.drehe(profil([[RC - .10, -.066], [RC, -.066], [RC, .072], [RC - .10, .072]], .0055, 1), 56, -1.7, 1.7); for (let e = a0; e < N.nv; e++) N.v[e * 10 + 7] = 9; }); } }); }
+    N.m = STEIN; { const s = N.nv, y = G.tisch, w = 14; for (const [x, zz] of [[-w, -9], [w, -9], [w, 9], [-w, 9]]) N.ecke([x, y, zz], [0, 1, 0]); N.vier(s, s + 1, s + 2, s + 3); }
+    G.n = id; return N;
+}
+
+// ---------------------------------------------------------------- Licht und Stoffe
+const UMWELT = `float kasten(vec2 q,vec2 h,float w){vec2 d=abs(q)-h;return (1.-smoothstep(-w,w,d.x))*(1.-smoothstep(-w,w,d.y));}
+vec3 umwelt(vec3 d){float a=atan(d.x,d.z),e=asin(clamp(d.y,-1.,1.));vec3 c=mix(vec3(.018,.020,.020),vec3(.070,.074,.074),smoothstep(-.8,.9,d.y));
+    c+=vec3(1.,.95,.87)*15.*kasten(vec2(a+1.02,e-.20),vec2(.13,.55),.04);
+    c+=vec3(1.,.96,.90)*4.0*kasten(vec2(a+.42,e-.24),vec2(.035,.5),.02);
+    c+=vec3(.86,.93,1.)*5.*kasten(vec2(a-1.38,e-.12),vec2(.10,.62),.04);
+    c+=vec3(.045,.043,.038)*exp(-pow((a-.35)/.55,2.))*smoothstep(-.5,.3,e);
+    c+=vec3(.9,.95,1.)*1.2*kasten(vec2(abs(a)-2.5,e-.1),vec2(.2,.7),.15);
+    if(d.y>.02){vec2 q=d.xz/d.y;c+=vec3(1.,.96,.90)*4.2*kasten(q-vec2(-.4,1.1),vec2(1.3,.36),.12);}
+    return c;}`;
+const G_RAD = `uniform vec4 uR[80];
+void dreh(inout vec3 p,inout vec3 n,int i){vec4 r=uR[i];float c=cos(r.z),s=sin(r.z);if(r.w<.5){p.xz-=r.xy;p.xz=vec2(c*p.x+s*p.z,-s*p.x+c*p.z)+r.xy;n.xz=vec2(c*n.x+s*n.z,-s*n.x+c*n.z);}else{p.yz-=r.xy;p.yz=vec2(c*p.y-s*p.z,s*p.y+c*p.z)+r.xy;n.yz=vec2(c*n.y-s*n.z,s*n.y+c*n.z);}}
+`;
+const G_GRUND = `uniform vec4 uGr;vec3 grund(vec2 p){vec2 q=(p/uB-.5)*vec2(uB.x/uB.y,1.);float d=length((q-uGr.xy)*vec2(.72,1.));vec3 c=mix(vec3(.046,.052,.049),vec3(.0058,.0068,.0066),smoothstep(0.,.95,pow(d,.9)));return c*(.95+.1*n3(vec3(q*4.,3.)));}`;
+const VS = G_RAD + `layout(location=0)in vec3 aP;layout(location=1)in vec3 aN;layout(location=2)in vec2 aU;layout(location=3)in vec2 aM;uniform mat4 uVP;out vec3 vP,vN,vR;out vec2 vU;flat out ivec2 vM;
+void main(){vP=aP;vN=aN;vR=aP;int i=int(aM.y+.5);if(i>0)dreh(vP,vN,i);vU=aU;vM=ivec2(aM+.5);gl_Position=uVP*vec4(vP,1);}`;
+const FS = `#define STUFEN 7
+#define SSR 12
+` + G_LICHT + G_GRUND + `in vec3 vP,vN,vR;in vec2 vU;flat in ivec2 vM;uniform sampler2D uSd,uZf;uniform vec4 uL[4];uniform float uH,uAx[4];out vec4 aus;
+void main(){vec3 n=normalize(vN),v=normalize(uAuge-vP),c=vec3(0);int m=vM.x%10,s=vM.x/10-1;if(dot(n,v)<0.)n=-n;
+    vec3 F0=vec3(.93,.655,.325),alb=vec3(0);float rau=.24,a=ao(vP),zieh=0.,lack=0.;vec3 t=vec3(0);
+    if(m==${STEIN}){F0=vec3(.045);alb=vec3(.020,.022,.021)*(.8+.5*n3(vP*vec3(7.,1.,7.)));rau=.16+.05*n3(vP*31.);}
+    else if(m==${BRONZE}){float g=n3(vP*24.)*.6+n3(vP*61.)*.4;n=normalize(n+(vec3(n3(vP*47.),n3(vP*47.+5.),n3(vP*47.+9.))-.5)*.05);F0=vec3(.20,.150,.100)*(.80+.35*g);rau=.33+.10*g;alb=vec3(.010,.0115,.0095);}
+    else if(m==${KRANZ}){
+        float x=vU.x>PI?vU.x-TAU:vU.x,yl=mod(vU.y*uH+${(STELLEN * STUFE / 2).toFixed(3)},${STUFE});t=normalize(vec3(-n.z,0,n.x)+vec3(1e-5,0,0));
+        float r1=n3(vec3(vR.y*330.,x*2.,vM.y)),r2=n3(vec3(vR.y*95.,x*1.1,vM.y*3));zieh=.075;bool mantel=length(vR.xz-vec2(uAx[max(s,0)],0.))>${(RC - .016).toFixed(3)};
+        n=normalize(n+vec3(0,(r1-.5)*.075+(r2-.5)*.05,0));rau=.215+.09*n3(vec3(x*3.,vR.y*9.,vM.y));F0*=.90+.18*n3(vec3(x*2.,vR.y*4.,float(vM.y)*7.));
+        if(mantel&&vU.y<8.){float d=1.;
+            if(s>=0){vec2 q=vec2(x*${RC.toFixed(3)}/uH+uL[s].z*.5,.5-vU.y);if(q.x>-.09&&q.x<uL[s].z+.09&&q.y>-.09&&q.y<1.09){vec2 k=(q+.1)/1.2;d=textureLod(uSd,vec2((k.x*.98+.01+float(s))/4.,k.y),0.).r*uH;}
+                float z=x/TAU*10.,zi=floor(z+.5);if(abs(zi)>1.5){vec2 k=vec2((z-zi)*TAU/10.*${RC.toFixed(3)}/.105+.5,.5-(yl-${STUFE}*.5)/.105);zi=mod(zi,10.);if(k.x>0.&&k.x<1.&&k.y>0.&&k.y<1.)d=min(d,(.5-texture(uZf,vec2((k.x+zi)/10.,k.y)).r)*.06);}
+                float f=abs(fract(z*10.+.5)-.5)*TAU/100.*${RC.toFixed(3)};d=min(d,max(f-.0016,yl-(mod(floor(z*10.+.5),10.)==5.?.050:.036)));}
+            float w=fwidth(d)+1e-5,g=clamp(.5-d/w,0.,1.),kante=smoothstep(.013,.002,abs(d+.004));
+            vec2 e=vec2(dFdx(d),dFdy(d));vec3 q=dFdx(vR)*e.x+dFdy(vR)*e.y;if(s>=0&&w<.02)n=normalize(n+normalize(q+1e-7)*kante*(d<0.?.55:.30));
+            lack=g;}
+    }
+    else if(m==${MESSING}){rau=.20+.08*n3(vP*7.);}
+    else if(m==${STAHL}){F0=vec3(.60,.60,.60);rau=.17+.08*n3(vP*vec3(9.,40.,9.));}
+    else if(m==${ZAHN}){rau=.27;F0*=vP.y<uGr.z?.38:.92;}
+    float nv=max(dot(n,v),.02);vec3 r=reflect(-v,n);
+    if(lack>0.){F0=mix(F0,vec3(.020),lack);alb=mix(alb,vec3(.0050,.0045,.0042),lack);rau=mix(rau,.24,lack);}
+    vec3 e=vec3(0);if(zieh>0.){for(int i=-2;i<=2;i++)e+=env(reflect(-v,normalize(n+vec3(0,float(i)*zieh*(1.-lack*.6),0))),rau);e/=5.;}else e=env(r,rau);
+    vec4 sp=vec4(0);if(m!=${BRONZE}&&m!=${ZAHN}&&m!=${KRANZ}){sp=spiegel(vP+n*.004,r,m==${STEIN}?3.4:.9,.20);e=mix(e,sp.rgb,sp.a*(m==${STEIN}?1.:.7));}
+    float o=so(a,nv,rau),sch=schatten(vP,normalize(vN));c+=e*envB(F0,rau,nv)*mix(o,1.,sp.a*.8);
+    c+=alb*textureLod(uIrr,n,0.).rgb*a+(glanz(n,v,uLR,F0,rau+.07)*.85+alb*sat(dot(n,uLR))*1.2)*vec3(1.,.94,.86)*sch;
+    // Ölfilm: dünne Schicht auf Messing und Stahl, Interferenz nur im flachen Glanz
+    if(m==${STAHL}||m==${ZAHN}||m==${KRANZ}){float dk=260.+240.*n3(vP*3.1+vec3(0,vM.y,0)),ph=dk*2.9*sqrt(1.-(1.-nv*nv)/2.1);vec3 i=.5+.5*cos(TAU*ph/vec3(620.,540.,460.));c*=mix(vec3(1),.72+.56*i,.16*(1.-lack));}
+    float hin=smoothstep(-.88,-1.2,vP.z);c*=mix(1.,.09,hin);if(m!=${STEIN})c*=mix(.42,1.,exp(-pow((vP.x+uGr.w)/3.1,2.)));else c*=.62;
+    if(m==${STEIN})c=mix(c,grund(gl_FragCoord.xy),smoothstep(1.4,-3.5,vP.z));
+    aus=pack(c);}`.replaceAll('TAU', '6.28318531');
+const VSS = G_RAD + `layout(location=0)in vec3 aP;layout(location=3)in vec2 aM;uniform mat4 uLM;void main(){vec3 p=aP,n=vec3(0,1,0);int i=int(aM.y+.5);if(i>0)dreh(p,n,i);gl_Position=uLM*vec4(p,1);}`;
+const FSG = G_MATH + `uniform vec2 uB;` + G_GRUND + `out vec4 aus;void main(){vec3 c=grund(gl_FragCoord.xy);aus=vec4(c/(1.+c.g/6.),1);}`;
+
+// ---------------------------------------------------------------- Szene
+const Szene = {
+    umwelt: UMWELT, dichte: 1.5, ao: [.30, 1.35], linse: [0, 1, .006, 0], film: [1.25, 0, .9, .4], hof: .06, schattenkarte: 2048, vorab: true, traege: .12,
+    farbe: `vec3 farbe(vec3 c,vec2 q){c=pow(max(c,0.),vec3(1.34));float l=dot(c,vec3(.2126,.7152,.0722));c=max(mix(vec3(l),c,1.26)*vec3(1.035,1.,.93),0.);return zurueck(c);}`,
+    licht: { r: [-.62, .95, 1.0], ziel: [0, 0, 0], weit: 9, b: 5, gross: .14, maxi: 1.2, abheben: .012 },
+    kam: { O: [0, 0, 9], Z: [0, 0, 0], oben: [0, 1, 0], tan: .17, n: 1, w: 60 },
+    vorbereiten() { this.netz = null; },
+    laden() {
+        this.p = programm(VS, FS); this.ps = programm(VSS, 'void main(){}'); this.pg = programm(VOLL, FSG); const n = 160;
+        this.sdf = () => { const d = new Float32Array(n * 4 * n); WERK.S.z.forEach((l, k) => { for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) d[y * n * 4 + k * n + x] = abstand(l.u, (((x + .5) / n - .01) / .98) * 1.2 - .1, (y + .5) / n * 1.2 - .1); }); if (this.tsd) gl.deleteTexture(this.tsd); this.tsd = textur(n * 4, n, gl.R16F, gl.RED, gl.FLOAT, gl.LINEAR, d); };
+        // eingravierte Ziffern: gezeichnet, dann als weiches Abstandsfeld
+        const k = 96, c = document.createElement('canvas'); c.width = k * 10; c.height = k; const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.font = `${k * .92}px Georgia, "Times New Roman", serif`; g.textAlign = 'center'; for (let i = 0; i < 10; i++) { g.save(); g.beginPath(); g.rect(i * k, 0, k, k); g.clip(); g.fillText(i, (i + .5) * k, k * .80); g.restore(); }
+        const q = g.getImageData(0, 0, k * 10, k).data, d = new Uint8Array(k * 10 * k), R = 5; for (let y = 0; y < k; y++) for (let x = 0; x < k * 10; x++) { const i = q[(y * k * 10 + x) * 4 + 3] > 127; let b = R * R; for (let v = -R; v <= R; v++) for (let u = -R; u <= R; u++) { const X = x + u, Y = y + v; if (X < 0 || Y < 0 || X >= k * 10 || Y >= k) continue; if ((q[(Y * k * 10 + X) * 4 + 3] > 127) !== i) b = Math.min(b, u * u + v * v); } d[y * k * 10 + x] = 127.5 + (i ? 1 : -1) * Math.sqrt(b) / R * 127.5 * .99; }
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); this.tzf = textur(k * 10, k, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR, d); gl.bindTexture(gl.TEXTURE_2D, this.tzf); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    },
+    groesse(b, h) {
+        const z = b < h * .9; if (!this.netz || z !== zwei) { zwei = z; this.netz = lade(baue(z)); this.sdf(); this.lauf = WERK.saeulen.map(() => null); this.licht.b = z ? 4.6 : 5; Bild.sNeu = true; }
+        const f = b / h, K = this.kam; K.tan = z ? .15 : .17; K.weg = Math.max((z ? 1.84 : 3.74) / (K.tan * f), (z ? 3.35 : 2.0) / K.tan) + .8; K.ziel = [0, z ? .10 : .24, 0]; K.n = K.weg - 6; K.w = K.weg + 12; this.stand();
+    },
+    dreh: 0, neig: 0, vd: 0, vn: 0, zd: 0, zn: 0, drift: 0, uhr: 5, hand: new Map(), welle: 0, wv: 0, lauf: [],
+    stand() { const K = this.kam, d = this.dreh - .15 + .035 * Math.sin(this.drift * .21) + .015 * Math.sin(this.drift * .37 + 2), n = this.neig + .085 + .012 * Math.sin(this.drift * .16); K.O = plus(K.ziel, [Math.sin(d) * Math.cos(n) * K.weg, Math.sin(n) * K.weg, Math.cos(d) * Math.cos(n) * K.weg]); K.Z = K.ziel; },
+    // Zeiger -> Säule und Höhe im Bild
+    saeule(x, y) { const K = this.kam, f = Bild.B / Bild.H, X = (x * 2 - 1) * K.tan * f * (K.weg - .5), Y = (1 - y * 2) * K.tan * (K.weg - .5) + K.ziel[1]; let b = 0, bd = 1e9; WERK.saeulen.forEach((s, i) => { const d = Math.abs(s.x - X) + Math.max(0, Math.abs(s.my - Y) - 1.1) * 2; if (d < bd) { bd = d; b = i; } }); return [b, X, Y, bd]; },
+    zeig(id, x, y, art, unten) {
+        if (art === 'ende') { this.hand.delete(id); this.zd = this.zn = 0; return; } if (art === 'los') return; const [b, X, Y, d] = this.saeule(x, y); this.zd = (.5 - x) * .30; this.zn = (y - .42) * .16;
+        if (art === 'gross') { if (id < 0) WERK.saeulen.forEach((s, i) => this.kurbel(i, i * .12)); else this.kurbel(b, 0); return; }
+        const h = this.hand.get(id), t = performance.now(); if (h) { const dt = Math.max((t - h.t) / 1000, .004); h.v = klemm((X - h.X) / dt / RC, -14, 14); h.vy = (Y - h.Y) / dt; }
+        this.hand.set(id, { X, Y, b: d < 1.0 ? b : -1, t, v: h ? h.v : 0, kraft: unten ? 1 : .55, frisch: 1 });
+    },
+    // die große Geste: alle Stellen bekommen eine Zahl dazu, danach rechnet das Werk sich zurück auf null
+    kurbel(i, warte) { if (this.lauf[i]) return; this.lauf[i] = { art: 'zu', t: -warte, d: Array.from({ length: STELLEN }, () => 2 + Math.floor(zufall() * 8)), a: Array.from(WERK.saeulen[i].w) }; },
+    rechne(i) { const s = WERK.saeulen[i], z = Array.from(s.w, w => Math.round(w / SCHRITT)); this.lauf[i] = { art: 'neun', t: 0, a: Array.from(s.w), d: z.map(q => ((9 - q) % 10 + 10) % 10), z }; },
+    stufen(t, n, je) { if (t <= 0) return 0; const k = t / je, g = Math.floor(k); return g >= n ? n : g + weich(0, .82, k - g); },
+    werk(i, dt) {
+        const s = WERK.saeulen[i], L = this.lauf[i]; if (!L) return false; L.t += dt; const t = L.t; let fertig = true;
+        if (L.art === 'zu') { for (let k = 0; k < STELLEN; k++) { const p = this.stufen(t - k * .035, L.d[k], .115); s.w[k] = L.a[k] + p * SCHRITT; if (p < L.d[k]) fertig = false; } if (fertig && t > 1.6) this.rechne(i); }
+        else if (L.art === 'neun') { for (let k = 0; k < STELLEN; k++) { const ziel = (L.z[k] + L.d[k]) * SCHRITT, p = this.stufen(t - k * .02, L.d[k], .125), r = L.a[k] - L.z[k] * SCHRITT; s.w[k] = L.z[k] * SCHRITT + r * (1 - weich(0, .15, t)) + p * SCHRITT; if (p < L.d[k]) fertig = false; if (fertig) s.w[k] = ziel; } if (fertig && t > .3) this.lauf[i] = { art: 'eins', t: -.18, a: Array.from(s.w), je: .085 }; }
+        else if (L.art === 'eins') { for (let k = 0; k < STELLEN; k++) { const q = (t - k * L.je) / .20, p = q <= 0 ? 0 : q >= 1.6 ? 1 : q < 1 ? weich(0, 1, q) * 1.035 : 1 + .035 * (1 - weich(1, 1.6, q)); s.w[k] = L.a[k] + p * SCHRITT; if (q < 1.6) fertig = false; } if (fertig) { s.w.fill(0); s.v.fill(0); this.lauf[i] = null; } }
+        else if (L.art === 'welle') { for (let k = 0; k < STELLEN; k++) { const q = klemm((t - k * .17) / 1.15, 0, 1), e = q * q * q * (q * (q * 6 - 15) + 10); s.w[k] = e * TAU; if (q < 1) fertig = false; } if (fertig) { s.w.fill(0); this.lauf[i] = null; } }
+        return true;
+    },
+    schritt(dt) {
+        let regt = !WENIG; const G = WERK; for (const [id, h] of this.hand) { h.frisch -= dt * 2.2; if (performance.now() - h.t > 60) h.v *= Math.exp(-dt * 12); }
+        G.saeulen.forEach((s, i) => {
+            const L = this.lauf[i]; let griff = false; for (const h of this.hand.values()) if (h.b === i && Math.abs(h.v) > .25 && h.frisch > 0) griff = true;
+            if (L && griff && L.art !== 'zu') { this.lauf[i] = null; s.v.fill(0); }
+            if (this.lauf[i]) { this.werk(i, dt); regt = true; return; }
+            let e = 0; for (let n = Math.ceil(dt / .004), q = dt / n; n--;) for (let k = 0; k < STELLEN; k++) {     // frei: Hand, Rasten, Lagerreibung
+                const y = s.my + (k - (STELLEN - 1) / 2) * STUFE; let f = -Math.sin(s.w[k] * 10) * 38 - s.v[k] * 3.6; for (const h of this.hand.values()) if (h.b === i && h.frisch > 0) { const g = Math.exp(-(((y - h.Y) / .30) ** 2)) * h.kraft * klemm(Math.abs(h.v), 0, 1); f += (h.v * 1.15 - s.v[k]) * 34 * g; } s.v[k] += f * q; s.w[k] += s.v[k] * q; }
+            let weg = false; for (let k = 0; k < STELLEN; k++) { e = Math.max(e, Math.abs(s.v[k])); if (Math.round(s.w[k] / SCHRITT) % 10) weg = true; }
+            if (e > .02) regt = true; s.still = e < .35 && !griff ? (s.still || 0) + dt : 0; if (weg) { regt = true; if (s.still > .55) this.rechne(i); } else if (e < .02 && !griff) { for (let k = 0; k < STELLEN; k++) if (Math.abs(s.w[k]) > 6) s.w[k] = 0; }
+        });
+        // Übertragswellen: die Wendel überstreicht die Räder genau dann, wenn die Eins ankommt
+        for (const h of G.hebel) { let v = .12, c = 0; G.saeulen.forEach((s, i) => { const L = this.lauf[i]; if (L && s.my === h.my && (Math.round((s.x - G.saeulen[0].x) / TEIL) === h.k || Math.round((s.x - G.saeulen[0].x) / TEIL) === h.k - 1)) c = Math.max(c, L.art === 'eins' && L.t > -.1 ? TAU / (STELLEN * .085) : L.art === 'welle' ? TAU / (STELLEN * .17) : 1.6); }); h.v = (h.v || 0) + (Math.max(v, c) - (h.v || 0)) * (1 - Math.exp(-dt * 9)); if (!WENIG || c) h.w += h.v * dt; }
+        let zv = this.lauf.some(q => q) ? 2.4 : .10; this.wv += (zv - this.wv) * (1 - Math.exp(-dt * 3)); if (!WENIG || zv > 1) this.welle += this.wv * dt;
+        for (let n = Math.ceil(dt / .008), q = dt / n; n--;) { this.vd += ((this.zd - this.dreh) * 6 - this.vd * 4.9) * q; this.dreh += this.vd * q; this.vn += ((this.zn - this.neig) * 6 - this.vn * 4.9) * q; this.neig += this.vn * q; }
+        if (!WENIG) { this.drift += dt; if (!this.hand.size && !this.lauf.some(q => q) && (this.uhr -= dt) < 0) { this.uhr = 5 + 5 * Math.random(); const i = Math.floor(Math.random() * 4); this.lauf[i] = { art: 'welle', t: 0 }; } }
+        this.stand(); return regt || Math.abs(this.vd) + Math.abs(this.vn) > .001;
+    },
+    wartet() { return !WENIG || this.lauf.some(q => q); },
+    moment(m) {
+        const S = WERK.saeulen; let z = 3; const wz = () => { z = (z * 7 + 5) % 10; return z; };
+        if (m === 1) { S.forEach((s, i) => { s.w.fill(-SCHRITT); this.lauf[i] = { art: "eins", t: .94 - i * .16, a: Array.from(s.w), je: .085 }; this.werk(i, .01); }); WERK.hebel.forEach(h => h.w = 2.4); }
+        if (m === 2) S.forEach(s => { for (let k = 0; k < STELLEN; k++) s.w[k] = SCHRITT * wz(); }); if (m === 3) { this.zeig(-1, .5, .5, "gross"); for (let i = 0; i < 260; i++) this.schritt(.01); this.drift = 0; this.stand(); }
+    },
+    male(art, setze) {
+        const G = WERK, A = G.achsen; G.saeulen.forEach(s => s.rad.forEach((q, k) => A[q * 4 + 2] = s.w[k])); G.hebel.forEach(h => A[h.id * 4 + 2] = h.w); A[G.welle * 4 + 2] = this.welle; G.dreher.forEach(q => A[q * 4 + 2] = -this.welle + Math.PI / 30);
+        if (art === 'schatten') { const p = this.ps; setze(p); gl.uniform4fv(p.u.uR, A); this.netz.male(); return; }
+        const g = this.pg; gl.disable(gl.DEPTH_TEST); gl.useProgram(g.p); gl.uniform4f(g.u.uGr, -.05 - this.dreh * .3, .10, 0, 0); gl.uniform2f(g.u.uB, Bild.B, Bild.H); gl.bindVertexArray(leer); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.DEPTH_TEST);
+        const p = this.p, u = p.u; setze(p); gl.uniform4fv(u.uR, A); gl.uniform4fv(u.uL, G.S.z.flatMap(l => [0, 0, l.w, 0])); gl.uniform1f(u.uH, HOCH); gl.uniform1fv(u.uAx, G.saeulen.map(s => s.x)); gl.uniform4f(u.uGr, -.05 - this.dreh * .3, .10, G.oben, zwei ? .2 : 1.1); tex(p, 'uSd', 6, this.tsd); tex(p, 'uZf', 7, this.tzf); this.netz.male();
+    }
+};
+
+ersatzbild(); addEventListener('resize', ersatzbild);
+requestAnimationFrame(() => setTimeout(() => starte(Szene), 0));       // zuerst steht das ruhige Bild, dann wird gerechnet
+</script>
+</body>
+</html>
