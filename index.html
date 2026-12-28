@@ -21,6 +21,10 @@
     main { flex: 1; min-height: 0; position: relative; }
     iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; opacity: 0; transition: opacity .35s; }
     iframe.da { opacity: 1; }
+    #plakat { position: absolute; inset: 0; background: center / cover no-repeat; filter: saturate(.9) brightness(.92); }
+    #plakat.steht::after { display: none; }
+    #plakat::after { content: ''; position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: currentColor; transform-origin: left; animation: laden 9s cubic-bezier(.1, .6, .3, 1) both; }
+    @keyframes laden { from { transform: scaleX(0); } to { transform: scaleX(.92); } }
     nav { flex: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px;
         padding: 0 max(8px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(8px, env(safe-area-inset-left)); }
     button { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; border-radius: 6px; min-height: 48px; padding: 0 16px;
@@ -29,61 +33,191 @@
     button:hover { text-decoration: underline; text-underline-offset: .25em; text-decoration-thickness: 2px; }
     button:active { opacity: .6; }
     button:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
-    /* Der Titel in der Mitte ist zugleich die Auswahlliste: unsichtbares <select> ueber dem Text, das Geraet zeigt seine eigene Liste */
-    #mitte { position: relative; display: flex; align-items: center; justify-content: center; min-height: 48px; min-width: 0; border-radius: 6px; }
-    #stand { margin: 0; text-align: center; font-variant-numeric: tabular-nums; }
-    #stand::after { content: ''; display: inline-block; width: .42em; height: .42em; margin: 0 0 .18em .6em; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
-    #wahl { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; color: #101418; background: #fff; }
-    #mitte:focus-within { outline: 2px solid currentColor; outline-offset: -4px; }
-    #mitte:hover #stand { text-decoration: underline; text-underline-offset: .25em; }
-    @media (prefers-reduced-motion: reduce) { body, iframe { transition: none; } }
+    #mitte { min-width: 0; font-weight: 400; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: .7em; }
+    #mitte svg { width: 18px; height: 18px; flex: none; fill: currentColor; }
+    #stand { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* Übersicht: ein Mosaik aus allen Bildern. Auf grossen Schirmen passt alles ohne Rollen auf einen Blick, das Raster rechnet das Skript aus */
+    #alle { position: fixed; inset: 0; z-index: 5; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #0e0f11; color: #fff; overflow: auto; overscroll-behavior: contain; }
+    #alle::backdrop { background: #0e0f11; }
+    #raster { list-style: none; margin: 0; padding: 2px; display: grid; gap: 2px; grid-template-columns: repeat(var(--sp, 3), minmax(0, 1fr)); }
+    #raster li { position: relative; aspect-ratio: 16 / 10; }
+    #raster button { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; border-radius: 0; overflow: hidden; background: #1b1d21; transition: transform .22s cubic-bezier(.2, .7, .2, 1); }
+    #raster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    #raster span { position: absolute; left: 0; right: 0; bottom: 0; padding: 1.6em .7em .5em; font-size: 12px; font-weight: 600; line-height: 1.15; text-align: left; background: linear-gradient(transparent, rgba(0, 0, 0, .72)); text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+    #raster .hier button { box-shadow: inset 0 0 0 3px #fff; }
+    #raster .hier button::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 3px #fff; }
+    #raster button:hover, #raster button:focus-visible { text-decoration: none; }
+    #raster button:focus-visible { outline: 3px solid #fff; outline-offset: -3px; }
+    #zu { position: fixed; top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); z-index: 3; width: 48px; padding: 0; border-radius: 50%; background: rgba(14, 15, 17, .8); }
+    #zu svg { width: 20px; height: 20px; display: block; margin: auto; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; }
+    /* alles auf einen Blick: Namen erst beim Zeigen, dafuer wird das Bild gross */
+    .voll #alle, #alle.voll { overflow: hidden; }
+    .voll #raster { height: 100%; align-content: stretch; grid-auto-rows: minmax(0, 1fr); }
+    .voll #raster li { aspect-ratio: auto; }
+    .voll #raster span { opacity: 0; transition: opacity .15s; }
+    .voll #raster button:hover, .voll #raster button:focus-visible { transform: translate(var(--dx, 0), var(--dy, 0)) scale(2.1); z-index: 2; box-shadow: 0 14px 40px rgba(0, 0, 0, .6); }
+    .voll #raster li:hover, .voll #raster li:focus-within { z-index: 2; }
+    .voll #raster button:hover span, .voll #raster button:focus-visible span { opacity: 1; font-size: 8px; }
+    .voll #zu { display: none; }
+    #tipp { margin: 0; padding: 10px 16px; background: #ffd23f; color: #17120a; font-size: 14px; line-height: 1.35; text-align: center; }
+    #tipp button { min-height: 0; padding: 4px 8px; text-decoration: underline; text-underline-offset: .2em; }
+    #tipp[hidden] { display: none; }
+    ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .28s; }
+    @media (prefers-reduced-motion: reduce) { body, iframe, #raster button, #raster span { transition: none !important; } }
 </style>
 </head>
 <body>
 <h1>DKMN</h1>
 <main id="buehne"><noscript><iframe class="da" src="varianten/quelltext.html" title="DKMN"></iframe></noscript></main>
+<p id="tipp" role="status" hidden></p>
 <nav aria-label="Varianten">
     <button type="button" id="zurueck">Zurück</button>
-    <div id="mitte"><p id="stand" aria-live="polite"></p><select id="wahl" aria-label="Variante wählen"></select></div>
+    <button type="button" id="mitte" aria-haspopup="dialog" title="Alle Varianten zeigen"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M0 0h5v5H0zM6.5 0h5v5h-5zM13 0h5v5h-5zM0 6.5h5v5H0zM6.5 6.5h5v5h-5zM13 6.5h5v5h-5zM0 13h5v5H0zM6.5 13h5v5h-5zM13 13h5v5h-5z"/></svg><span id="stand"></span></button>
     <button type="button" id="weiter">Weiter</button>
 </nav>
+<dialog id="alle" aria-label="Alle Varianten"><button type="button" id="zu" aria-label="Schließen"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 3l14 14M17 3 3 17"/></svg></button><ul id="raster"></ul></dialog>
 <script src="liste.js"></script>
 <script>
 (function () {
     'use strict';
-    var liste = window.VARIANTEN, buehne = document.getElementById('buehne'), stand = document.getElementById('stand'), wahl = document.getElementById('wahl');
+    var liste = window.VARIANTEN, buehne = document.getElementById('buehne'), stand = document.getElementById('stand'), alle = document.getElementById('alle'), raster = document.getElementById('raster');
     var farbe = document.querySelector('meta[name=theme-color]'), nr = 0;
 
     function hell(h) {                                   // Leuchtdichte nach WCAG
         var k = [1, 3, 5].map(function (i) { var c = parseInt(h.substr(i, 2), 16) / 255; return c <= .03928 ? c / 12.92 : Math.pow((c + .055) / 1.055, 2.4); });
         return .2126 * k[0] + .7152 * k[1] + .0722 * k[2];
     }
-    function zeige(n) {
-        nr = (n + liste.length) % liste.length;
+    // ---------- Meldungen der Varianten (helfer.js) ----------
+    var rahmen = null, warte = 0, abbrueche = 0, tempo = 1, bewegt = false, aus = {}, geraet = '';
+    try { (localStorage.getItem('dkmn-aus') || '').split(' ').forEach(function (x) { if (x) { aus[x] = 1; } }); } catch (x) { /* privater Modus */ }
+    function zeigeRahmen(f) { if (f !== rahmen) { return; } clearTimeout(warte); f.classList.add('da'); setTimeout(function () { var p = document.getElementById('plakat'); if (p && f === rahmen) { p.remove(); } }, 500); }
+    addEventListener('message', function (e) {
+        if (!rahmen || e.source !== rahmen.contentWindow || !e.data || !e.data.dkmn) { return; }
+        var was = e.data.dkmn, w = e.data.wert;
+        if (was === 'bereit') { zeigeRahmen(rahmen); }
+        else if (was === 'tempo') { tempo = Math.min(1, Math.max(.35, +w || 1)); }
+        else if (was === 'taste') { taste({ key: w, preventDefault: function () { } }); }
+        else if (was === 'verloren') {                   // Grafiktreiber hat abgebrochen. Nicht noch einmal versuchen: nach dem zweiten Abbruch sperrt der Browser die Grafik der ganzen Seite
+            tempo = .35; abbrueche++; aus[liste[nr].id] = 1; try { localStorage.setItem('dkmn-aus', Object.keys(aus).join(' ')); } catch (x) { /* gilt dann nur jetzt */ }
+            zeige(nr);
+        } else if (was === 'ohnegrafik' && abbrueche) { hinweis('Der Browser hat die Grafik nach einem Abbruch gesperrt. Neu laden hebt das auf.', 'Neu laden', function () { location.reload(); }); }
+    });
+    /* Wie schnell ist die Grafik? Ein Viertelbild mit fester Rechenlast, gemessen bis der letzte Bildpunkt wirklich fertig ist */
+    function messeTempo() {
+        try {
+            var c = document.createElement('canvas'); c.width = c.height = 512; var g = c.getContext('webgl2', { antialias: false, powerPreference: 'high-performance' }); if (!g) { return; }
+            var p = g.createProgram(), px = new Uint8Array(4), z, t0, i;
+            [[g.VERTEX_SHADER, '#version 300 es\nvoid main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.;gl_Position=vec4(p,0,1);}'],
+                [g.FRAGMENT_SHADER, '#version 300 es\nprecision highp float;uniform float k;out vec4 o;void main(){vec2 p=gl_FragCoord.xy*.01+k;float s=0.;for(int i=0;i<90;i++){p=vec2(sin(p.y*1.3+s),cos(p.x*1.7-s))*1.4+p*.3;s+=length(p)*.1;}o=vec4(fract(s));}']].forEach(function (x) {
+                var s = g.createShader(x[0]); g.shaderSource(s, x[1]); g.compileShader(s); g.attachShader(p, s); });
+            g.linkProgram(p); g.useProgram(p); z = g.getUniformLocation(p, 'k');
+            function mal(k) { g.uniform1f(z, k); g.drawArrays(g.TRIANGLES, 0, 3); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); }
+            mal(0); mal(1); t0 = performance.now(); for (i = 2; i < 6; i++) { mal(i); }
+            var ms = (performance.now() - t0) / 4; if (g.getExtension('WEBGL_lose_context')) { g.getExtension('WEBGL_lose_context').loseContext(); }
+            tempo = ms < 3 ? 1 : ms < 6 ? .8 : ms < 12 ? .62 : ms < 30 ? .48 : .35;      // 3 ms = Notebook-Grafik der letzten Jahre
+            window.DKMN_TEMPO = ms;
+        } catch (e) { /* dann eben mit voller Auflösung, helfer.js regelt nach */ }
+    }
+
+    function zeige(n) {        nr = (n + liste.length) % liste.length;
         var v = liste[nr], f = document.createElement('iframe'), L = hell(v.farbe);
         document.documentElement.style.setProperty('--grund', v.farbe);
         document.documentElement.style.setProperty('--schrift', 1.05 / (L + .05) > (L + .05) / .058 ? '#ffffff' : '#101418');
         farbe.content = v.farbe;
-        wahl.selectedIndex = nr;
         stand.textContent = v.titel + ', ' + (nr + 1) + ' von ' + liste.length;
-        // immer ein neuer Rahmen: gibt die Grafik der alten Variante frei und fuellt den Browserverlauf nicht
-        f.title = v.titel; f.allow = 'autoplay'; f.src = 'varianten/' + v.id + '.html';
-        f.onload = function () {
-            f.classList.add('da');
-            try { f.contentWindow.addEventListener('keydown', taste); } catch (e) { /* lokal geoeffnet: Tasten nur in der Leiste */ }
-        };
-        buehne.replaceChildren(f);
+        // Zuerst das Vorschaubild, darüber die Variante, sobald sie wirklich zeichnet (helfer.js meldet 'bereit').
+        // Immer ein neuer Rahmen: gibt die Grafik der alten Variante frei und füllt den Browserverlauf nicht. Abgeschottet (sandbox), damit eine
+        // Variante, die der Grafiktreiber noch übersetzt, die Knöpfe nicht blockiert.
+        var p = document.createElement('div'); p.id = 'plakat'; p.style.backgroundImage = 'url("plakate/' + v.id + '.jpg"), url("bilder/' + v.id + '.jpg")';
+        if (aus[v.id] || v.karte && /swiftshader|basic render|llvmpipe|software/i.test(geraet)) {      // schafft dieses Gerät nicht: beim Bild bleiben
+            p.classList.add('steht'); buehne.replaceChildren(p); rahmen = null; clearTimeout(warte);
+            hinweis('„' + v.titel + '“ überlastet die Grafik dieses Geräts, deshalb nur als Bild.', aus[v.id] ? 'Noch einmal versuchen' : '', function () { delete aus[v.id]; try { localStorage.setItem('dkmn-aus', Object.keys(aus).join(' ')); } catch (x) { /* egal */ } zeige(nr); });
+            history.replaceState(null, '', nr ? '#' + v.id : location.pathname + location.search); return;
+        }
+        if (tipp.dataset.art === 'bild') { tipp.hidden = true; }
+        f.title = v.titel; f.allow = 'autoplay'; f.setAttribute('sandbox', 'allow-scripts allow-pointer-lock');
+        f.src = 'varianten/' + v.id + '.html?tempo=' + tempo.toFixed(2) + (gemerkt('dkmn-bewegung') || bewegt ? '&bewegung=1' : '');
+        buehne.replaceChildren(p, f); rahmen = f;
+        clearTimeout(warte); warte = setTimeout(function () { zeigeRahmen(f); }, 20000);      // falls nie eine Meldung kommt
         history.replaceState(null, '', nr ? '#' + v.id : location.pathname + location.search);
     }
     function ausAdresse() { var id = location.hash.slice(1); return Math.max(0, liste.findIndex(function (v) { return v.id === id; })); }
-    function taste(e) { if (e.key === 'PageDown') { e.preventDefault(); zeige(nr + 1); } else if (e.key === 'PageUp') { e.preventDefault(); zeige(nr - 1); } }
-    liste.forEach(function (v, i) { wahl.add(new Option((i + 1) + '  ' + v.titel, v.id)); });
-    wahl.addEventListener('change', function () { zeige(wahl.selectedIndex); });
+    function taste(e) { if (alle.open) { return; } if (e.key === 'PageDown') { e.preventDefault(); zeige(nr + 1); } else if (e.key === 'PageUp') { e.preventDefault(); zeige(nr - 1); } }
+
+    // ---------- Hinweise, wenn der Browser Effekte abschaltet ----------
+    var tipp = document.getElementById('tipp');
+    function hinweis(text, knopf, tat) {
+        tipp.replaceChildren(document.createTextNode(text + ' '));
+        [[knopf, tat], ['Ausblenden', function () { if (tipp.dataset.art !== 'bild') { merke('dkmn-tipp', '1'); } }]].forEach(function (x) {
+            if (!x[0]) { return; }
+            var k = document.createElement('button'); k.type = 'button'; k.textContent = x[0]; tipp.append(k);
+            k.addEventListener('click', function () { tipp.hidden = true; x[1](); });
+        });
+        tipp.hidden = false; tipp.dataset.art = /als Bild/.test(text) ? 'bild' : 'allgemein';
+    }
+    function merke(k, w) { try { localStorage.setItem(k, w); } catch (e) { /* privater Modus: gilt dann nur jetzt */ } }
+    function gemerkt(k) { try { return localStorage.getItem(k) === '1'; } catch (e) { return false; } }
+    function pruefeGrafik() {
+        var c = document.createElement('canvas'), g = c.getContext('webgl2'), d = g && g.getExtension('WEBGL_debug_renderer_info');
+        var name = d ? String(g.getParameter(d.UNMASKED_RENDERER_WEBGL)) : ''; if (g && g.getExtension('WEBGL_lose_context')) { g.getExtension('WEBGL_lose_context').loseContext(); }
+        geraet = name;
+        if (location.hash === '#check') {      // dkmn.de/#check: was kann dieses Gerät? (zum Abfotografieren)
+            return hinweis('Grafik: ' + (g ? name : 'keine') + '. Messwert ' + (window.DKMN_TEMPO ? window.DKMN_TEMPO.toFixed(1) + ' ms' : '-') + ', Auflösung ' + Math.round(tempo * 100) + ' %. Animationen im System: ' + (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'aus' : 'an') + '. Bildschirm ' + innerWidth + ' x ' + innerHeight + ', Dichte ' + devicePixelRatio + '.');
+        }
+        if (gemerkt('dkmn-tipp')) { return; }
+        if (!g) { return hinweis('Dieser Browser zeigt hier nur Standbilder, weil die Grafikbeschleunigung aus ist. In Chrome und Edge: Einstellungen, System, „Grafikbeschleunigung verwenden, sofern verfügbar“ einschalten und neu starten.'); }
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches && !gemerkt('dkmn-bewegung')) {
+            return hinweis('Auf diesem Gerät sind Animationen ausgeschaltet, die Bilder bleiben deshalb ruhig.', 'Effekte trotzdem zeigen', function () { bewegt = true; merke('dkmn-bewegung', '1'); zeige(nr); });
+        }
+        if (/swiftshader|basic render|llvmpipe|software/i.test(name)) { hinweis('Dieser Browser rechnet ohne Grafikkarte, viele Bilder laufen deshalb langsam. In Chrome und Edge hilft oft: Einstellungen, System, „Grafikbeschleunigung verwenden, sofern verfügbar“.'); }
+    }
+
+    // ---------- Übersicht ----------
+    function fuelle() {
+        if (raster.children.length) { return; }
+        liste.forEach(function (v, i) {
+            var li = document.createElement('li'), k = document.createElement('button'), b = new Image(), s = document.createElement('span');
+            k.type = 'button'; b.alt = ''; b.decoding = 'async'; b.loading = i < 24 ? 'eager' : 'lazy'; b.src = 'bilder/' + v.id + '.jpg'; s.textContent = v.titel;
+            k.append(b, s); li.append(k); raster.append(li);
+            k.addEventListener('click', function () { schliesse(i, li); });
+        });
+    }
+    function rechne() {                                  // so viele Spalten, dass auf grossen Schirmen alles ohne Rollen passt
+        var b = innerWidth, h = innerHeight, n = liste.length, voll = b >= 900 && h >= 560 && matchMedia('(hover: hover)').matches, sp;
+        if (voll) { for (sp = 6; sp < 20; sp++) { if (Math.ceil(n / sp) * (b / sp) / 1.6 <= h * 1.12) { break; } } }
+        else { sp = b < 560 ? 3 : b < 900 ? 5 : 7; }
+        alle.classList.toggle('voll', voll); raster.style.setProperty('--sp', sp);
+        [].forEach.call(raster.children, function (li, i) {      // am Rand waechst das Bild nach innen
+            var x = i % sp, y = Math.floor(i / sp), z = Math.ceil(n / sp) - 1;
+            li.style.setProperty('--dx', x === 0 ? '55%' : x === sp - 1 ? '-55%' : '0'); li.style.setProperty('--dy', y === 0 ? '55%' : y === z ? '-55%' : '0');
+            li.classList.toggle('hier', i === nr);
+        });
+    }
+    function sanft(f) { if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) { document.startViewTransition(f); } else { f(); } }
+    function oeffne() {
+        fuelle(); rechne();
+        sanft(function () {
+            alle.showModal(); buehne.replaceChildren();      // Grafik freigeben, solange die Übersicht offen ist
+            var li = raster.children[nr]; if (li) { li.firstChild.focus({ preventScroll: true }); if (!alle.classList.contains('voll')) { li.scrollIntoView({ block: 'center' }); } }
+        });
+    }
+    function schliesse(i) { sanft(function () { alle.close(); zeige(i); }); }
+    document.getElementById('mitte').addEventListener('click', oeffne);
+    document.getElementById('zu').addEventListener('click', function () { schliesse(nr); });
+    alle.addEventListener('cancel', function (e) { e.preventDefault(); schliesse(nr); });
+    raster.addEventListener('keydown', function (e) {
+        var i = [].indexOf.call(raster.children, document.activeElement.parentNode), sp = +getComputedStyle(raster).getPropertyValue('--sp') || 3;
+        var s = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: sp, ArrowUp: -sp }[e.key];
+        if (s && raster.children[i + s]) { e.preventDefault(); raster.children[i + s].firstChild.focus(); }
+    });
+    addEventListener('resize', function () { if (alle.open) { rechne(); } });
     document.getElementById('weiter').addEventListener('click', function () { zeige(nr + 1); });
     document.getElementById('zurueck').addEventListener('click', function () { zeige(nr - 1); });
     addEventListener('keydown', taste);
     addEventListener('hashchange', function () { if (ausAdresse() !== nr) { zeige(ausAdresse()); } });
-    zeige(ausAdresse());
+    messeTempo(); pruefeGrafik();
+    if (location.hash === '#alle') { nr = 0; stand.textContent = 'Alle Varianten'; oeffne(); } else { zeige(ausAdresse()); }      // dkmn.de/#alle oeffnet gleich die Übersicht
 })();
 </script>
 </body>
