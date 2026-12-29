@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<!--
+DKMN, Datenreise
+Idee:    Man ist selbst das Datenpaket: ein Tastendruck, dann ein einziger Flug ohne Schnitt über die Platine mit der Netzwerkkarte, durch die Glasfaser, am
+         Seekabel entlang, durch die Vermittlung im Switch, das Rechenzentrum und den Zwischenspeicher des Prozessors zurück auf den Bildschirm: Antwort DKMN.
+Technik: WebGL2 ohne Bibliothek. Sieben Welten aus einigen Tausend gefasten Körpern auf einer Strecke, echte Spiegelungen am Boden, HDR, Nebel, Lichthof.
+Richtig: Leiterbahnen knicken nur mit 45 Grad und laufen in Paaren, Keramikkondensatoren sitzen an den Bausteinen, die Faser führt Licht durch Totalreflexion,
+         alle paar Dutzend Kilometer sitzt ein Verstärker im Seekabel, der Switch ist eine Kreuzschiene mit Warteschlangen, im Speicherfeld öffnet eine
+         Wortleitung immer eine ganze Zeile, das Bild baut sich von grob nach fein auf, weiße Bildpunkte bestehen aus Rot, Grün und Blau.
+Bedienen: ziehen = umsehen, halten oder Rad = schneller, tippen = Lichtimpuls voraus, Pfeile und Eingabe ebenso.
+Schalter: ?ruhe  ?moment=1 (Platine)  2 (Seekabel)  3 (Rechenzentrum)  ?zeit=Sekunde
+-->
+<html lang="de">
+<head>
+<script src="../helfer.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#07090d">
+<title>DKMN</title>
+<style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #07090d; overscroll-behavior: none; }
+    #buehne, #ersatz { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #buehne { z-index: 1; touch-action: none; cursor: grab; outline: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+    #buehne:active { cursor: grabbing; }
+    #buehne:focus-visible { outline: 2px solid #ff9a45; outline-offset: -5px; }
+    .ohne-gl #buehne { display: none; }
+    #ersatz { background: radial-gradient(#141a22, #07090d 75%); }
+    h1 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<h1>DKMN</h1>
+<svg id="ersatz" aria-hidden="true" preserveAspectRatio="xMidYMid meet" fill="#ffb067"></svg>
+<canvas id="buehne" role="img" tabindex="0" aria-label="Flug eines Datenpakets von der Taste durch Platine, Glasfaser, Seekabel und Rechenzentrum zurück auf den Bildschirm: DKMN"></canvas>
+<script>
+'use strict';
+// ---------------------------------------------------------------- Schalter
+const PARAM = new URLSearchParams(location.search), MOMENT = PARAM.has('moment') ? (+PARAM.get('moment') || 1) : 0, RUHE = PARAM.has('ruhe') || MOMENT > 0 || PARAM.has('zeit');
+const WENIG = matchMedia('(prefers-reduced-motion: reduce)').matches, el = document.getElementById('buehne'), WURZEL = document.documentElement;
+const klemm = (x, a, b) => x < a ? a : x > b ? b : x, mix = (a, b, t) => a + (b - a) * t;
+const weich = (a, b, x) => { x = klemm((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+let saat = 7; const zuf = () => { saat = (saat * 48271) % 2147483647; return saat / 2147483647; }, wahl = a => a[Math.floor(zuf() * a.length)];
+
+// ---------------------------------------------------------------- Buchstaben: eigene Grotesk, Versalhöhe 1, y nach unten
+const GLYPHE = {
+    D: (w, s, b) => `M0 0H${w * .46}C${w * .82} 0 ${w} .2 ${w} .5S${w * .82} 1 ${w * .46} 1H0Z` +
+        `M${s} ${b}V${1 - b}H${w * .44}C${w - s - .09} ${1 - b} ${w - s} .73 ${w - s} .5S${w - s - .09} ${b} ${w * .44} ${b}Z`,
+    K: (w, s) => {
+        const a = s * 1.24, y1 = .40, y2 = y1 + s * 1.36, o = w - a - .015, t = .36, px = o + (s - o) * (1 - t) + a * .1, py = y1 * (1 - t);
+        return `M0 0H${s}V1H0Z M${o} 0H${w - .015}L${s} ${y2}V${y1}Z M${px} ${py + .06}L${w} 1H${w - a}L${s + (px - s) * .30} ${y1 + .13}Z`;
+    },
+    M: (w, s) => {
+        const d = s * 1.12, m = w / 2, v = .80;
+        return `M0 0H${s}V1H0Z M${w - s} 0H${w}V1H${w - s}Z M0 0H${d}L${m} ${v - s * 1.35}V${v}H${m - s * .32}Z M${w} 0L${m + s * .32} ${v}H${m}V${v - s * 1.35}L${w - d} 0Z`;
+    },
+    N: (w, s) => { const d = s * 1.12; return `M0 0H${s}V1H0Z M${w - s} 0H${w}V1H${w - s}Z M0 0H${d}L${w} 1H${w - d}Z`; }
+};
+function satz(zwei, s = .2, b = .16) {
+    const z = zwei ? [['D', 0, 0, .83], ['K', .97, 0, .87], ['M', 0, 1.2, .94], ['N', 1.08, 1.2, .76]] : [['D', 0, 0, .76], ['K', .90, 0, .79], ['M', 1.79, 0, .95], ['N', 2.90, 0, .77]];
+    const q = z.map(([c, x, y, w]) => ({ c, x, y, w, pfad: GLYPHE[c](w, s, b) }));
+    return { b: Math.max(...q.map(l => l.x + l.w)), h: zwei ? 2.2 : 1, z: q };
+}
+// wahrer Rand der Vereinigung aller Teilpfade als Strecken
+function umriss(l, teile = 16) {
+    const zu = []; let x = 0, y = 0, s = null, cx = 0, cy = 0, b = null;
+    for (const m of l.pfad.matchAll(/([MHVLCSZ])([^MHVLCSZ]*)/g)) {
+        const z = (m[2].match(/-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?/g) || []).map(Number), geh = (a, c) => { if (Math.hypot(a - x, c - y) > 1e-7) s.push([x, y, a, c]); x = a; y = c; };
+        const kurve = (x1, y1, x2, y2, x3, y3) => { const x0 = x, y0 = y; for (let i = 1; i <= teile; i++) { const t = i / teile, u = 1 - t, A = u * u * u, B = 3 * u * u * t, C = 3 * u * t * t, D = t * t * t; geh(A * x0 + B * x1 + C * x2 + D * x3, A * y0 + B * y1 + C * y2 + D * y3); } cx = x2; cy = y2; };
+        if (m[1] === 'M') { s = []; zu.push(s); x = z[0]; y = z[1]; b = [x, y]; } else if (m[1] === 'H') geh(z[0], y); else if (m[1] === 'V') geh(x, z[0]);
+        else if (m[1] === 'L') for (let i = 0; i < z.length; i += 2) geh(z[i], z[i + 1]); else if (m[1] === 'C') kurve(...z); else if (m[1] === 'S') kurve(2 * x - cx, 2 * y - cy, ...z); else geh(b[0], b[1]);
+    }
+    const alle = zu.flat(), drin = (px, py) => { let w = 0; for (const [a, c, e, f] of alle) if (c <= py !== f <= py) { if ((a + (py - c) / (f - c) * (e - a)) > px) w += f > c ? 1 : -1; } return w !== 0; }, aus = [];
+    for (const [a, c, e, f] of alle) {
+        const t = [0, 1], dx = e - a, dy = f - c, L = Math.hypot(dx, dy);
+        for (const [p, q, r, v] of alle) { const ex = r - p, ey = v - q, n = dx * ey - dy * ex; if (Math.abs(n) < 1e-12) { for (const [X, Y] of [[p, q], [r, v]]) { const w = ((X - a) * dx + (Y - c) * dy) / L / L; if (w > 0 && w < 1) t.push(w); } continue; } const w = ((p - a) * ey - (q - c) * ex) / n, o = ((p - a) * dy - (q - c) * dx) / n; if (w > 0 && w < 1 && o > -1e-9 && o < 1 + 1e-9) t.push(w); }
+        t.sort((i, j) => i - j);
+        for (let i = 1; i < t.length; i++) { if (t[i] - t[i - 1] < 1e-7) continue; const m = (t[i] + t[i - 1]) / 2, X = a + dx * m, Y = c + dy * m, nx = -dy / L * 1e-5, ny = dx / L * 1e-5, u = drin(X + nx, Y + ny), v = drin(X - nx, Y - ny); if (u !== v) { const p = [a + dx * t[i - 1], c + dy * t[i - 1], a + dx * t[i], c + dy * t[i]]; aus.push(u ? p : [p[2], p[3], p[0], p[1]]); } }
+    }
+    const da = new Set(), strecken = aus.filter(q => { const k = q.map(v => Math.round(v * 1e5)).join(); return !da.has(k) && da.add(k); }); return { strecken, drin };
+}
+function standbild() {
+    const S = satz(innerWidth < innerHeight * .9), v = document.getElementById('ersatz');
+    v.setAttribute('viewBox', `${-.22 * S.b} ${-.6} ${S.b * 1.44} ${S.h + 1.2}`); v.innerHTML = S.z.map(l => `<path transform="translate(${l.x} ${l.y})" d="${l.pfad}"/>`).join('');
+}
+function ersatzbild() { WURZEL.classList.add('ohne-gl'); delete WURZEL.dataset.vorstufe; const v = document.getElementById('ersatz'); v.setAttribute('role', 'img'); v.setAttribute('aria-label', 'DKMN'); v.removeAttribute('aria-hidden'); v.style.visibility = ''; }
+
+// ---------------------------------------------------------------- Welten. Jede reicht von z = 0 bis z = -L; am Ende steht DKMN aus dem Stoff dieser Welt
+const L = 70, T0 = 9, T1 = 59, LANG = 66, S1 = (T1 - T0) / 6;
+let hoch = false, TOR = null, welten = [], liste = null;
+// Körper: Mitte, halbe Maße, Farbe, Leuchten, Art, Drehung um y und z, Laufmaß, Zufall, Metall
+const K = (x, y, z, a, b, c, f, e = 0, art = 0, wy = 0, wz = 0, s0 = 0, m = 0) => liste.push(x, y, z, a, b, c, f[0], f[1], f[2], e, art, wy, wz, s0, zuf(), m);
+const GLUT = [1, .43, .11], GOLD = [.92, .60, .24], KUPFER = [.86, .42, .22], ZINN = [.72, .74, .76], SCHWARZ = [.022, .024, .028];
+function tor(z, art) {                                             // Buchstaben aus Zellen; art(x, y, i) setzt einen Körper
+    const { S, cap, my, U } = TOR, n = 25; S.z.forEach((l, k) => { for (let j = 0; j < n; j++) for (let i = 0; i < l.w * n - .3; i++) { const u = (i + .5) / n, v = (j + .5) / n; if (U[k].drin(u, v)) art((l.x + u - S.b / 2) * cap, my + (S.h / 2 - l.y - v) * cap, z, i, j, k); } });
+}
+function platine() {
+    // Leitungsbündel: Paare, nur 45-Grad-Knicke
+    for (let b = 0; b < 17; b++) {
+        const n = 3 + Math.floor(zuf() * 6), dx = .30; let x = (b - 8) * 2.5 + (zuf() - .5) * 1.4, z = 2 - zuf() * 5; const e = zuf() < .5 ? .9 : .45, s = zuf() * 50;
+        while (z > -L) {
+            const l = 4 + zuf() * 12, z2 = Math.max(-L, z - l); for (let i = 0; i < n; i++) K(x + i * dx * (1 + .35 * (i & 1)), .03, (z + z2) / 2, .055, .03, (z - z2) / 2 + .03, KUPFER, e, 1, 0, 0, s, 1); z = z2; if (z <= -L + 6) break;
+            const q = (zuf() < .5 ? -1 : 1) * (1 + zuf() * 2.4), xn = x + q; if (Math.abs(xn) > 21) continue; const h = Math.abs(q); for (let i = 0; i < n; i++) { const o = i * dx * (1 + .35 * (i & 1)); K(x + o + q / 2, .03, z - h / 2, .05, .03, h * .7071 + .03, KUPFER, e, 1, q > 0 ? -Math.PI / 4 : Math.PI / 4, 0, s, 1); } x = xn; z -= h;
+        }
+    }
+    const kerko = (x, z, w, g = 1) => { const c = wahl([[.36, .27, .19], [.42, .33, .24], [.30, .23, .17]]), a = Math.abs(Math.sin(w)) > .5; const l = .30 * g, br = .17 * g; K(x, .15 * g, z, a ? br : l * .62, .15 * g, a ? l * .62 : br, c); for (const s of [-1, 1]) K(x + (a ? 0 : s * l * .8), .155 * g, z + (a ? s * l * .8 : 0), a ? br * 1.03 : l * .22, .155 * g, a ? l * .22 : br * 1.03, ZINN, 0, 0, 0, 0, 0, 1); };
+    const chip = (x, z, a, c, h) => {
+        K(x, h * .5 + .1, z, a, h * .5, c, SCHWARZ, 0, 2); const p = .36; for (let i = -Math.floor(c / p) + 1; i < c / p; i++) for (const s of [-1, 1]) { K(x + s * (a + .16), .30, z + i * p, .17, .03, .085, ZINN, 0, 0, 0, 0, 0, 1); K(x + s * (a + .33), .16, z + i * p, .03, .16, .085, ZINN, 0, 0, 0, 0, 0, 1); }
+        for (let i = 0; i < 9; i++) { const s = zuf() < .5 ? -1 : 1; kerko(x + s * (a + .9 + zuf() * .7), z + (zuf() * 2 - 1) * c, zuf() < .5 ? 0 : 1.57); }
+    };
+    chip(-5.2, -13, 1.7, 2.4, .5); chip(5.8, -21, 2.0, 2.0, .55); chip(-6.4, -33, 2.3, 2.3, .6); chip(6.2, -44, 1.5, 3.1, .5); chip(-5.6, -52, 1.4, 2.0, .45); chip(9.5, -7, 1.6, 1.6, .5);
+    // Speicherriegel stehen in Reihe, Kühlrippen als Schluchten
+    for (const [x, z] of [[-11.5, -10], [-12.9, -10], [-14.3, -10], [-15.7, -10]]) { K(x, .45, z, .42, .45, 9, [.03, .032, .036]); K(x, 2.9, z, .09, 2.3, 8.6, [.012, .055, .050]); for (let i = 0; i < 8; i++) for (const s of [-1, 1]) K(x + s * .17, 3.0, z - 7.4 + i * 2.1, .08, 1.15, .78, SCHWARZ, 0, 2); }
+    for (const [x, z, n] of [[13.5, -28, 17], [-14, -44, 15]]) { K(x, .6, z, 4.1, .6, 6.5, [.34, .36, .38], 0, 0, 0, 0, 0, 1); for (let i = 0; i < n; i++) K(x - 3.9 + 7.8 * i / (n - 1), 3.6, z, .085, 2.6, 6.4, [.42, .44, .46], 0, 0, 0, 0, 0, 1); }
+    for (let i = 0; i < 10; i++) { const x = 10.6 + (i % 3) * 2.2, z = -48 - Math.floor(i / 3) * 2.6; K(x, .72, z, .86, .72, .86, [.10, .10, .105], 0, 0); K(x, 1.47, z, .5, .03, .5, KUPFER, 0, 0, .78, 0, 0, 1); }
+    for (let i = 0; i < 150; i++) { const x = (zuf() * 2 - 1) * 20, z = -3 - zuf() * 63; if (Math.abs(x) < 3) continue; kerko(x, z, zuf() < .5 ? 0 : 1.57, zuf() < .2 ? 1.7 : 1); }
+    for (let i = 0; i < 260; i++) K((zuf() * 2 - 1) * 21, .035, -zuf() * L, .12, .035, .12, GOLD, 0, 0, .78, 0, 0, 1);
+    // die Netzwerkkarte steht senkrecht im Steckplatz; ihre Goldkontakte sind die Schrift
+    K(0, .35, -L, hoch ? 9 : 18.5, .35, .55, [.03, .03, .034]); tor(-L, (x, y, z) => K(x, y, z, .125, .125, .42, GOLD, .62, 6, 0, 0, 0, 1));
+    for (const s of [-1, 1]) K(s * (hoch ? 9.2 : 18.6), TOR.my, -L, .16, TOR.h * .62, .2, ZINN, 0, 0, 0, 0, 0, 1);
+}
+function faser() { tor(-L, (x, y, z) => K(x, y, z + (zuf() - .5) * 1.6, .085, .085, .8 + zuf() * .9, [1, .52, .18], 1.25, 6)); }
+function meer() {                                                  // Buchstaben als aufgestelltes Kabel: der Umriss, der Länge nach geteilt
+    const { S, cap, my, U } = TOR; let s0 = 0; S.z.forEach((l, k) => { for (const [a, b, c, d] of U[k].strecken) { const le = Math.hypot(c - a, d - b), n = Math.max(1, Math.round(le / .05)); for (let i = 0; i < n; i++) { const t = (i + .5) / n, x = mix(a, c, t), y = mix(b, d, t), nx = (d - b) / le, ny = -(c - a) / le, innen = U[k].drin(x + nx * .01, y + ny * .01) ? 1 : -1; const X = x + nx * innen * .022, Y = y + ny * innen * .022; K((l.x + X - S.b / 2) * cap, my + (S.h / 2 - l.y - Y) * cap, -L + .12 * Math.sin(s0 * .4), le / n * cap * .5 + .10, .155, .155, [1, .48, .15], .95, 6, 0, Math.atan2(-(d - b), c - a), s0, 0); s0 += le / n * cap; } } });
+}
+function vermittlung() {                                           // Kreuzschiene: Bahnen längs und quer, Knoten, Pakete unterwegs
+    const xs = [-19, -14.5, -10, -5.5, 5.5, 10, 14.5, 19], ys = [-7, -2.5, 2, 6.5, 11, 15.5], frei = (x, y) => Math.abs(x) < 6 && y > 0 && y < 11;
+    for (const x of xs) for (const y of ys) { if (frei(x, y)) continue; K(x, y, -L / 2, .10, .035, L / 2, [.30, .32, .36], 0, 0, 0, 0, 0, 1); K(x + .42, y, -L / 2, .035, .035, L / 2, [.30, .32, .36], .30, 1, 0, 0, zuf() * 60, 1); for (let i = 0; i < 9; i++) { const c = zuf() < .24; K(x, y + .24, -zuf() * L, .20, .17, .34 + zuf() * .7, c ? GLUT : [.55, .68, .86], c ? 1.3 : .55, 9); } }
+    for (let z = -5; z > -L + 6; z -= 8) for (const y of ys) { const mitte = y > 0 && y < 11; if (mitte) { for (const s of [-1, 1]) K(s * 12.2, y - .3, z, 7, .05, .08, [.26, .28, .32], 0, 0, 0, 0, 0, 1); } else K(0, y - .3, z, 19.4, .05, .08, [.26, .28, .32], 0, 0, 0, 0, 0, 1); for (const x of xs) if (!frei(x, y)) { K(x, y - .16, z, .42, .16, .42, [.05, .052, .058], 0, 0, 0, 0, 0, 0); K(x, y + .02, z, .20, .03, .20, [.7, .8, 1], .5, 8); } for (let i = 0; i < (mitte ? 0 : 3); i++) K(zuf() * 40 - 20, y - .05, z, .5, .15, .18, [.55, .68, .86], .5, 10); }
+    tor(-L, (x, y, z, i, j) => K(x, y, z + (((i * 7 + j * 3) % 5) - 2) * .10, .150, .150, .34, zuf() < .8 ? [.95, .36, .09] : [1, .60, .26], .85, 6));
+}
+function halle() {
+    const RX = hoch ? 12.2 : 18.8, RH = hoch ? 10.2 : 7.4, Y = hoch ? 12 : 0, LX = hoch ? 4.6 : 7.4, LB = hoch ? 2.9 : 4.6;      // Hochformat: schmaler und höher
+    for (const s of [-1, 1]) for (let i = 0; i < 24; i++) { const z = -1.5 - i * 2.9; K(s * RX, RH, z, 1.8, RH, 1.38, [.036, .039, .045], 0, 3, 0, 0, i + (s > 0 ? 40 : 0)); if (!hoch && i > 1 && i < 14 && i % 7 !== 3) K(s * 11.4, 2.9, z, 1.3, 2.9, 1.38, [.036, .039, .045], 0, 3, 0, 0, i + (s > 0 ? 90 : 140)); }
+    for (let z = -4; z > -L; z -= 5.8) { for (const s of [-1, 1]) { K(s * LX, 16.6 + Y, z, LB, .05, .16, [.86, .94, 1], 2.0, 8); K(s * LX, 16.8 + Y, z, LB + .1, .14, .26, [.1, .1, .11]); } }
+    for (const x of [-RX + 5.4 * (hoch ? .62 : 1), RX - 5.4 * (hoch ? .62 : 1)]) { K(x, 15.2 + Y, -L / 2, 1.3, .06, L / 2, [.24, .25, .27], 0, 0, 0, 0, 0, 1); for (const q of [-1.3, 1.3]) K(x + q, 15.45 + Y, -L / 2, .05, .28, L / 2, [.24, .25, .27], 0, 0, 0, 0, 0, 1); for (let i = 0; i < 9; i++) K(x - .95 + i * .235, 15.36 + Y + (i % 3) * .08, -L / 2, .095, .095, L / 2, i % 3 ? [.55, .22, .08] : [.10, .20, .30], i % 3 ? .35 : .0, i % 3 ? 1 : 0, 0, 0, zuf() * 60); }
+    for (let z = -3; z > -L; z -= 11.6) for (const x of [-20.4, 20.4]) K(x, 9, z, .5, 9, .5, [.10, .11, .12]);
+    // Stirnseite: eine Wand aus Einschüben, deren Anzeigen die Schrift sind
+    tor(-L, (x, y, z) => K(x, y, z, .105, .085, .10, [1, .50, .17], 1.75, 6));
+}
+function speicher() {                                              // Speicherfeld oben und unten, jede Zeile hängt an einer Wortleitung
+    const DECKE = hoch ? 24 : 13.6; for (const [y, r] of [[0, 1], [DECKE, -1]]) for (let j = 0; j < 44; j++) { const z = -.8 - j * 1.6; for (let i = 0; i < 26; i++) { const x = (i - 12.5) * 1.7, h = .20 + .16 * ((i * 5 + j * 3) % 4) + (Math.abs(x) > 12 ? (Math.abs(x) - 12) * .28 : 0); K(x, y + r * h, z, .58, h, .52, zuf() < .5 ? [.135, .120, .150] : [.105, .098, .125], .8, 4, 0, 0, j, .65); } K(0, y + r * .05, z + .78, 22, .05, .07, KUPFER, .55, 4, 0, 0, j, 1); }
+    for (const y of [0, DECKE]) for (let i = 0; i < 27; i++) K((i - 13) * 1.7, y + (y ? -.02 : .02), -L / 2, .05, .02, L / 2, ZINN, .35, 1, 0, 0, zuf() * 60, 1);
+    const rgb = [[1, .16, .07], [.42, .95, .16], [.34, .42, 1]];     // Rückseite des Bildschirms: drei Farben je Bildpunkt, zusammen warmes Weiß
+    tor(-L, (x, y, z) => { for (let q = 0; q < 3; q++) K(x + (q - 1) * .112, y, z, .044, .145, .07, rgb[q], [1.5, .80, .42][q], 6); });
+}
+const TISCH = { x: 9.3, z: 17.2 };                                 // Ort der Eingabetaste
+let schirm = { a: 22, b: 12.6, y: 15.6 };
+function zimmer() {
+    const { a, b, y } = schirm, R = [.028, .030, .034]; K(0, y, -.72, a + .5, b + .5, .55, R, 0, 0, 0, 0, 0, .5); for (const [x, q, u, v] of [[0, b + .28, a + .5, .24], [0, -b - .28, a + .5, .24], [a + .26, 0, .24, b + .5], [-a - .26, 0, .24, b + .5]]) K(x, y + q, -.05, u, v, .22, R, 0, 0, 0, 0, 0, .4);
+    K(0, 2.4, -2.4, 2.1, 2.6, .5, R, 0, 0, 0, 0, 0, .6); K(0, .14, -1.4, 7, .14, 4.2, R, 0, 0, 0, 0, 0, .6);
+    K(0, -.85, 14, 52, .85, 25, [.15, .098, .064], 0, 11);         // Tischplatte
+    // Tastatur: versetzte Reihen, breite Tasten außen, die Eingabetaste leuchtet
+    K(0, .28, 16.4, 11.4, .28, 4.7, [.045, .047, .052]); const reihe = [[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2], [1.5, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.5], [1.75, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2.25], [2.25, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2.75], [1.25, 1.25, 1.25, 6.25, 1.25, 1.25, 1.25, 1.25]];
+    reihe.forEach((r, j) => { let x = -10.6; r.forEach((w, i) => { const g = w * 1.415, taste = j === 2 && i === r.length - 1; if (taste) { TISCH.x = x + g / 2; TISCH.z = 12.95 + j * 1.6; } K(x + g / 2, .86 + (2 - j) * .05, 12.95 + j * 1.6, g / 2 - .07, .30, .70, taste ? [.9, .40, .12] : [.075, .078, .086], taste ? .55 : 0, taste ? 12 : 13); x += g; }); });
+    K(15.2, .45, 17.5, 1.5, .45, 2.4, [.06, .062, .068], 0, 13); K(-18, .12, 15, 4.2, .12, 5.6, [.05, .055, .07], 0, 13, .10); K(-18, .30, 15, 4.0, .08, 5.4, [.62, .58, .50], 0, 0, .10); K(-15.6, .46, 15.4, .11, .11, 3.6, [.7, .5, .2], 0, 13, -.35, 0, 0, 1);      // Maus, Notizbuch, Stift
+    for (const [x, h, f] of [[24.6, 5.4, [.20, .07, .05]], [26.0, 5.0, [.06, .10, .14]], [27.2, 5.7, [.22, .20, .17]], [28.5, 4.8, [.09, .09, .10]], [29.9, 5.5, [.16, .11, .06]]]) K(x, h, 2, .58, h, 4, f);
+    // Fensterwand hinter dem Schirm, dahinter die Stadt
+    for (const x of [-84, -60, -36, -12, 12, 36, 60, 84]) K(x, 24, -24, .55, 46, .5, [.05, .055, .062]); K(0, 2.2, -24, 88, 2.6, .9, [.06, .064, .07]); K(0, -20, -24, 88, 20, .5, [.05, .05, .055]); K(0, 41, -24, 88, .5, .6, [.05, .055, .062]); for (const s of [-1, 1]) { K(s * 89, 20, 30, .6, 60, 60, [.085, .078, .075]); K(s * 88, 3, 6, .5, 3, 28, [.10, .085, .07]); }
+    for (let i = 0; i < 4; i++) K(87, 27, -6 + i * 13, .3, 8 - (i % 2) * 2, 4.6, [[.16, .07, .05], [.07, .10, .15], [.20, .18, .14], [.12, .08, .12]][i]);      // Bilder an der Wand
+    // Rückraum: Regal und Türspalt
+    for (let j = 0; j < 5; j++) K(8, 4 + j * 7, 84, 26, .3, 4, [.10, .085, .07]); for (let i = 0; i < 90; i++) { const h = 1.7 + zuf() * 1.4; K(-17 + zuf() * 50, 4.3 + Math.floor(zuf() * 5) * 7 + h, 82, .25 + zuf() * .4, h, 2, wahl([[.22, .08, .05], [.05, .09, .14], [.20, .18, .15], [.08, .10, .09]])); } K(-34, 22, 90, .22, 22, .3, [1, .62, .32], 1.6, 8);
+}
+// Umgebung je Welt: Dunstfarbe, Dichte, Licht von oben und unten, Leuchtstreifen, Stärke des Schriftlichts, Scheinwerfer, Staub (Helligkeit, Größe), Spiegelboden
+const UM = [
+    { n: [.0035, .0055, .0105], d: .0035, h: [.060, .070, .100], b: [.022, .018, .016], s: [.10, .13, .20], t: .85, l: 0, p: [0, 0], g: .20 },
+    { n: [.0035, .0165, .0190], d: .0185, h: [.130, .240, .260], b: [.008, .030, .032], s: [.55, .85, .90], t: .62, l: .35, p: [.10, .030], g: .26 },
+    { n: [.0080, .0360, .0720], d: .0170, h: [.10, .24, .40], b: [.03, .09, .16], s: [0, 0, 0], t: .8, l: 0, p: [.30, .016], g: 0 },
+    { n: [.0022, .0180, .0310], d: .0270, h: [.012, .060, .085], b: [.004, .014, .020], s: [0, 0, 0], t: 1.15, l: 1.5, p: [.40, .034], g: 0 },
+    { n: [.0085, .0120, .0205], d: .0165, h: [.15, .19, .27], b: [.030, .037, .058], s: [.62, .74, .95], t: .70, l: .15, p: [.08, .020], g: 0 },
+    { n: [.0180, .0310, .0480], d: .0125, h: [.34, .43, .52], b: [.045, .058, .072], s: [1.3, 1.5, 1.65], t: .60, l: 0, p: [.13, .026], g: .42 },
+    { n: [.0085, .0080, .0230], d: .0165, h: [.15, .16, .30], b: [.12, .125, .24], s: [.62, .66, 1.05], t: .62, l: .15, p: [.10, .022], g: 0 }
+];
+function bauen(z) {
+    hoch = z; saat = 20261; const S = satz(z), cap = z ? 7.6 : 8.6, h = S.h * cap; TOR = { S, cap, h, b: S.b * cap, my: h / 2 + (z ? 2.0 : 1.6), U: S.z.map(l => umriss(l)) }; schirm = z ? { a: 11.5, b: 17, y: 20 } : { a: 22, b: 12.6, y: 15.6 };
+    welten = [zimmer, platine, faser, meer, vermittlung, halle, speicher].map(f => { liste = []; f(); return new Float32Array(liste); });
+}
+
+// ---------------------------------------------------------------- Flugbahn
+const weg = u => u + .74 / 6.28319 * Math.sin(6.28319 * u);        // langsam vor der Schrift, schnell durch sie hindurch
+const ZKEY = () => { const y = schirm.y, k = hoch ? 1.12 : 1; return [[-2, 0, y + 9.4, 49 * k, 0, -.268], [0, 0, y + 9.2, 48 * k, 0, -.265], [2.5, .4, y + 8.4, 45.5 * k, .01, -.262], [5.2, 2.5, y + 2.6, 38 * k, .02, -.26], [6.8, TISCH.x * .86, 7.5, 27.5, .02, -.52], [7.9, TISCH.x, 3.1, TISCH.z + 2.4, 0, -.95], [8.6, TISCH.x, 1.55, TISCH.z + .82, 0, -1.25], [9, TISCH.x, .8, TISCH.z + .55, 0, -1.35]]; };
+const HKEY = () => { const y = schirm.y, k = hoch ? 1.12 : 1; return [[58, 0, TOR.my, -9, 3.1416, 0], [59, 0, y - .5, .6, 3.1416, 0], [59.8, 1.0, y + .2, 13, 3.0, 0], [60.7, 5, y + 3, 26, 2.2, -.05], [61.6, 9, y + 6, 38, 1.05, -.12], [62.7, 6, y + 8.8, 47 * k, .20, -.23], [64.4, 1.2, y + 9.4, 49.2 * k, .02, -.265], [66, 0, y + 9.2, 48 * k, 0, -.265], [68, .3, y + 8.6, 46 * k, 0, -.262]]; };
+function linie(KE, t) {
+    let i = 0; while (i < KE.length - 2 && KE[i + 1][0] <= t) i++; const g = k => KE[klemm(k, 0, KE.length - 1)], a = g(i - 1), b = g(i), c = g(i + 1), d = g(i + 2), h = c[0] - b[0], s = klemm((t - b[0]) / h, 0, 1), s2 = s * s, s3 = s2 * s, o = [];
+    for (let k = 1; k < 6; k++) { const m0 = (c[k] - a[k]) / Math.max(1e-3, c[0] - a[0]) * h, m1 = (d[k] - b[k]) / Math.max(1e-3, d[0] - b[0]) * h; o.push((2 * s3 - 3 * s2 + 1) * b[k] + (s3 - 2 * s2 + s) * m0 + (3 * s2 - 2 * s3) * c[k] + (s3 - s2) * m1); } return o;
+}
+const HOEHE = [0, 4.0, 5.4, 4.4, 5.2, 3.9, 5.2];
+function reise(t) {                                                // Welt, Ort, Blick, Rollen, Tempo, Helligkeit
+    if (t < T0) { const o = linie(ZKEY(), t); return { w: 0, p: o.slice(0, 3), gi: o[3], ne: o[4], ro: 0, v: t > 7 ? .5 : .05, hell: weich(9.0, 8.45, t) }; }
+    if (t >= T1) { const o = linie(HKEY(), t); return { w: 0, p: o.slice(0, 3), gi: o[3], ne: o[4], ro: 0, v: weich(61, 59, t), hell: 1 }; }
+    const s = (t - T0) / S1, k = Math.min(5, Math.floor(s)), u = s - k, z = weg(u) * L, y0 = HOEHE[k + 1], y1 = HOEHE[Math.min(6, k + 2)]; let y = mix(y0, y1, weich(.8, 1, u)) + (hoch ? TOR.my * .30 : 0), ne = Math.atan2(TOR.my - y, Math.max(24, L - z + 6)) * weich(1.02, .80, u) * (k ? weich(-.02, .16, u) : 1);
+    const an = k === 0 ? 1 - weich(0, .16, u) : 0; y += an * an * 14; ne -= an * 1.15; const f = t - T0, kern = Math.sin(3.14159 * u);
+    return { w: k + 1, p: [(1.5 * Math.sin(f * .43) + .7 * Math.sin(f * .97)) * kern, y + .55 * Math.sin(f * .61) * kern, -L * k - z], gi: -.05 * Math.sin(f * .43 + .9) * kern, ne, ro: -.05 * Math.sin(f * .43 + .6) * kern, v: (1 + .74 * Math.cos(6.28319 * u)) / 1.74, hell: k ? 1 : weich(0, .10, u) };
+}
+
+// ---------------------------------------------------------------- Kamera und Besucher
+const kam = { p: [0, 10, 40], gi: 0, ne: 0, g: 0, n: 0, frei: 99, M: null, r: 0, u: 0, f: 0, tx: .7, ty: .44, w: 0, hell: 1, v: 0 }; let sicht = { b: 1, h: 1 }, env = null, uhr = 0;
+const mische = (a, b, t) => { const o = {}; for (const k in a) o[k] = Array.isArray(a[k]) ? a[k].map((v, i) => mix(v, b[k][i], t)) : mix(a[k], b[k], t); return o; };
+function kamera(t) {
+    const o = reise(t), f = sicht.b / sicht.h; kam.w = o.w; kam.p = o.p; kam.hell = o.hell; kam.v = o.v; kam.tx = hoch ? klemm(.33 * (f / .46), .33, .46) : klemm(.44 * f, .58, .74); kam.ty = kam.tx / f; if (kam.ty > .78) { kam.ty = .78; kam.tx = kam.ty * f; }
+    const gi = o.gi + kam.g, ne = klemm(o.ne + kam.n, -1.5, 1.45), cg = Math.cos(gi), sg = Math.sin(gi), cn = Math.cos(ne), sn = Math.sin(ne), F = [sg * cn, sn, -cg * cn], r0 = [cg, 0, sg], u0 = [-sg * sn, cn, cg * sn], cr = Math.cos(o.ro), sr = Math.sin(o.ro); kam.f = F; kam.r = r0.map((v, i) => v * cr + u0[i] * sr); kam.u = u0.map((v, i) => v * cr - r0[i] * sr);
+    const { r, u, p } = kam, d = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], X = 1 / kam.tx, Y = 1 / kam.ty, n = .12, w = 420, a = (w + n) / (w - n), e = 2 * w * n / (w - n);
+    kam.M = new Float32Array([r[0] * X, u[0] * Y, F[0] * a, F[0], r[1] * X, u[1] * Y, F[1] * a, F[1], r[2] * X, u[2] * Y, F[2] * a, F[2], -d(r, p) * X, -d(u, p) * Y, -d(F, p) * a - e, -d(F, p)]);
+    env = UM[o.w]; if (o.w > 0) { const u2 = -o.p[2] / L - (o.w - 1); if (o.w < 6 && u2 > .86) env = mische(env, UM[o.w + 1], weich(.86, 1.0, u2) * .5); if (o.w > 1 && u2 < .14) env = mische(env, UM[o.w - 1], weich(.14, 0, u2) * .5); }
+}
+
+// ---------------------------------------------------------------- Grafik
+let gl = null, par = null, P = {}, P0 = null, G = {}, Zi = {}, HDR = true, bereit = false, verloren = false, erst = 0;
+const KOPF = '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;\n', VOLL = 'void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.;gl_Position=vec4(p,.9999,1);}';
+const RAU = `float h1(vec2 p){p=fract(p*vec2(.12334,.45621)+.317);p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=p-i;f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x),f.y);}
+`;
+// gemeinsames Licht: Himmel, Boden, Leuchtstreifen, Schriftfläche als Lampe (rechteckig), Scheinwerfer, Dunst
+const LICHT = `uniform vec3 uP,uHim,uBod,uStr,uNeb;uniform vec4 uTor;uniform float uTorZ,uDi,uTorL,uLam,uPuls;const vec3 GLUT=vec3(1.,.43,.11);
+vec3 himmel(vec3 r){vec3 c=mix(uBod,uHim,smoothstep(-.35,.8,r.y));float y=max(r.y,.02);vec2 q=r.xz/y;float s=smoothstep(.9,.35,abs(abs(q.x)-1.15))*smoothstep(.55,.35,abs(fract(q.y*.55)-.5))*smoothstep(.10,.35,r.y);return c+uStr*s;}
+vec3 licht(vec3 w,vec3 n,vec3 al,float me,float ra,float ao){
+    vec3 v=normalize(uP-w),r=reflect(-v,n);float co=max(dot(n,v),0.),fr=pow(1.-co,5.);vec3 f0=mix(vec3(.04),al,me),F=f0+(1.-f0)*fr*(1.-ra*.7);
+    vec3 c=al*(1.-me)*mix(uBod,uHim,n.y*.5+.5)*ao+himmel(r)*F*mix(1.,.45,ra)*ao;
+    vec3 q=vec3(clamp(w.x,-uTor.x,uTor.x),clamp(w.y,uTor.y-uTor.z,uTor.y+uTor.z),uTorZ),l=q-w;float d2=dot(l,l);l/=sqrt(d2+.01);vec3 g=GLUT*uTorL;
+    c+=al*(1.-me*.8)*g*max(dot(n,l)*.8+.2,0.)*7./(6.+d2);
+    float t=(uTorZ-w.z)/(abs(r.z)>.01?r.z:.01);if(t>0.){vec2 h=w.xy+r.xy*t-vec2(0,uTor.y);float s=.8+ra*(3.+t*.35);vec2 k=smoothstep(uTor.xz+s,uTor.xz-s,abs(h));c+=g*F*k.x*k.y*1.5*mix(1.,.4,ra)*ao;}
+    vec3 lp=w-uP;float ld=length(lp);c+=al*uLam*vec3(.75,.95,1.)*3.2*max(dot(n,-lp/ld),0.)*smoothstep(.62,.95,-lp.z/ld)*exp(-ld*.05)/(1.+ld*ld*.012);return c;}
+vec3 dunst(vec3 c,vec3 w){float d=length(w-uP);return mix(uNeb,c,exp(-d*uDi-d*d*uDi*uDi*.35));}
+`;
+const VS_K = `layout(location=0)in vec4 a0;layout(location=1)in vec4 a1;layout(location=2)in vec4 a2;layout(location=3)in vec4 a3;uniform mat4 uM;uniform vec3 uP;uniform float uO,uSp,uT,uWeich,uDruck;
+out vec3 vL,vW;flat out vec3 vH,vN;flat out vec4 vC,vT,vR;
+void main(){
+    vec3 p=a0.xyz,h=vec3(a0.w,a1.xy);vec3 f=vec3(a1.zw,a2.x);float art=a2.z,seed=a3.z;
+    if(art>8.5&&art<9.5){float v=(6.+14.*seed)*(seed>.4?-1.:1.);p.z=-mod(-p.z-uT*v,70.);}if(art>9.5&&art<10.5)p.x=mod(p.x+uT*(5.+9.*seed)*(seed>.5?1.:-1.)+21.,42.)-21.;
+    if(art>11.5&&art<12.5)p.y-=uDruck;
+    int id=gl_VertexID%6,s=gl_VertexID/6;if(id==3)id=2;else if(id==4)id=1;else if(id==5)id=3;vec2 q=vec2(id&1,id>>1)*2.-1.;float g=s<3?1.:-1.;int ax=s%3;vec3 l,n;if(ax==0){l=vec3(g,q);n=vec3(g,0,0);}else if(ax==1){l=vec3(q.x,g,q.y);n=vec3(0,g,0);}else{l=vec3(q,g);n=vec3(0,0,g);}
+    vec4 r=vec4(cos(a2.w),sin(a2.w),cos(a3.x),sin(a3.x));vec3 o=l*h;o=vec3(o.x*r.z-o.y*r.w,o.x*r.w+o.y*r.z,o.z);o=vec3(o.x*r.x+o.z*r.y,o.y,-o.x*r.y+o.z*r.x);
+    p.z+=uO;if(art>5.5&&art<6.5){float dz=p.z-uP.z,k=smoothstep(13.,1.5,abs(dz))*uWeich;vec2 d=p.xy-uP.xy;float e=length(d)+.01;p.xy=uP.xy+d/e*sqrt(e*e+k*k*20.);p.z+=k*(seed-.5)*3.;}
+    vec3 w=p+o;vec3 wn=vec3(n.x*r.z-n.y*r.w,n.x*r.w+n.y*r.z,n.z);wn=vec3(wn.x*r.x+wn.z*r.y,wn.y,-wn.x*r.y+wn.z*r.x);
+    vL=l*h;vH=h;vN=n;vW=w;vC=vec4(f,a2.y);vT=vec4(art,a3.yzw);vR=r;vec3 z=w;z.y*=uSp;gl_Position=uM*vec4(z,1);if(dot(wn,uP-w)<0.)gl_Position=vec4(2,2,2,1);}`;
+const FS_K = RAU + LICHT + `in vec3 vL,vW;flat in vec3 vH,vN;flat in vec4 vC,vT,vR;uniform float uT,uGrund,uTorE;out vec4 aus;
+float lauf(float s,float se){float v=s*.5-uT*(9.+5.*se)*.5,i=floor(v),f=v-i;float an=step(.72,h1(vec2(floor(i/5.),se*91.)));return an*step(.25,h1(vec2(i,se*37.)))*smoothstep(0.,.12,f)*smoothstep(1.,.75,f);}
+void main(){
+    if(uGrund>.5&&vW.y<0.)discard;int A=int(vT.x+.5);vec3 a=abs(vN),e=vH-abs(vL),t=1.-a;float mi=min(min(vH.x,vH.y),vH.z),b=clamp(mi*.55,.008,A==13||A==12?.22:.13),px=length(fwidth(vL))+1e-5;
+    vec3 k=t*smoothstep(b,0.,e)*sign(vL)*clamp(b*1.6/px,0.,1.);vec3 n=normalize(vN+k*.85);n=vec3(n.x*vR.z-n.y*vR.w,n.x*vR.w+n.y*vR.z,n.z);n=vec3(n.x*vR.x+n.z*vR.y,n.y,-n.x*vR.y+n.z*vR.x);
+    vec3 al=vC.rgb,em=vec3(0);float me=vT.w,ra=mix(.62,.28,me),ao=1.;if(uGrund>.5)ao=mix(.42,1.,smoothstep(0.,2.2,vW.y+max(n.y,0.)*2.));
+    if(A==1){em=GLUT*vC.a*2.6*lauf(vW.z+vT.y,vT.z);em+=GLUT*vC.a*.10;}
+    else if(A==2){float r=h1(floor(vL.xz*22.));al*=.85+.3*r;if(vN.y>.5){vec2 q=vL.xz+vH.xz-.42;float d=length(q);al=mix(al,al*.35,smoothstep(.20,.17,d));}ra=.5;}
+    else if(A==3){                                                  // Schrank mit Einschüben, Laufwerken, Anzeigen
+        if(a.x>.5){vec2 q=vec2(vL.z+vH.z,vW.y);float r=floor(q.y/.44),y=q.y-r*.44,g=h1(vec2(r,vT.y));float rand=min(q.x,2.*vH.z-q.x);float p=fwidth(q.y)+1e-4,fug=smoothstep(.0,.03+p,y)*smoothstep(.44,.41-p,y);
+            al*=mix(1.,.30,1.-fug);if(rand<.13){al=vec3(.055,.058,.064);}else{if(g<.55){float c=fract(q.x/.235),w=fwidth(q.x)/.235;float s=smoothstep(.06,.08+w,c)*smoothstep(.94,.92-w,c);al*=mix(1.55,.45,(1.-s)*clamp(1.5-w*2.,0.,1.));al*=.8+.5*h1(vec2(floor(q.x/.235),r+vT.y*3.));}
+                else if(g<.86){float w=fwidth(q.y)/.055;float s=.5+.5*sin(q.y/.055*6.283);al*=mix(1.,.35+1.2*s,clamp(1.2-w,0.,1.));}else al*=2.6;
+                float ii=floor((q.x-.2)/.16),se=h1(vec2(ii,r*7.+vT.y*13.));vec2 lp=vec2(q.x-.2-(ii+.5)*.16,y-.22);float zahl=g<.55?14.:4.;if(g<.86&&ii<zahl&&se>.42){float R=.028,pp=length(fwidth(lp))+1e-4,m=smoothstep(R+pp,max(R-pp,0.),length(lp))*min(1.,R*R*4./(pp*pp));float bl=.35+.65*step(.45,h1(vec2(floor(uT*(2.+5.*se)+se*9.),se*77.)));vec3 lf=vec3(.30,.62,.78);if(se>.60)lf=vec3(.55,.80,1.);if(se>.86)lf=GLUT*1.6;em=lf*m*bl*3.4;}}
+            ra=.55;}else al*=.7;}
+    else if(A==4){float lz=-(vW.z-uP.z)+2.,w=fract(uT*.42)*26.,d=mod(lz-w+13.,26.)-13.;float wl=exp(-d*d*.42)+.16*exp(-max(-d,0.)*.35)*step(d,0.);float hit=step(.80,h1(vec2(vT.z*50.,floor(uT*.42))));vec3 lf=mix(vec3(.38,.55,1.),GLUT*1.7,hit);em=lf*wl*vC.a*(.20+1.5*smoothstep(.12,.0,min(e.x,e.z)*a.y+(1.-a.y)*.05)+hit*.8*a.y);float ge=step(.90,vT.z);em+=GLUT*ge*a.y*.55*smoothstep(.10,.18,min(e.x,e.z));if(a.y>.5){float i1=smoothstep(.02,.0,abs(max(abs(vL.x)/vH.x,abs(vL.z)/vH.z)-.62)-.02);al*=1.+1.6*i1;}}
+    else if(A==6){float wv=.5+.5*sin(vW.x*.32+vW.y*.18-uT*2.1);em=al*vC.a*(.80+.95*wv*wv*wv)*(.68+.32*vT.z)*uTorE*vec3(1.35,1.15,.95);em*=1.-.35*max(max(t.x*smoothstep(vH.x*.6,0.,e.x),t.y*smoothstep(vH.y*.6,0.,e.y)),t.z*smoothstep(vH.z*.4,0.,e.z)*.3);al*=.5;}
+    else if(A==7){al*=.6+.8*vn(vW.xz*1.7+vW.y);n=normalize(n+.5*vec3(vn(vW.yz*3.)-.5,vn(vW.xz*3.)-.5,vn(vW.xy*3.)-.5));}
+    else if(A==8)em=al*vC.a*1.8;
+    else if(A==9||A==10)em=al*vC.a*1.5;
+    else if(A==11){float m=vn(vec2(vW.x*.10,vW.z*2.6)+vn(vW.xz*.12)*3.);al*=.62+.55*m+.18*vn(vec2(vW.x*.6,vW.z*17.));ra=.38;ao=1.;}
+    else if(A==12)em=al*vC.a*(.55+.45*sin(uT*2.4));
+    vec3 c=licht(vW,n,al,me,ra,ao)+em;float dp=-(vW.z-uP.z)-uPuls;c+=(al*.8+.03)*vec3(1.,.62,.32)*exp(-dp*dp*.10)*step(.1,uPuls)*1.6;aus=vec4(dunst(c,vW),1);}`;
+const VS_B = `uniform mat4 uM;uniform vec4 uF;uniform float uO;out vec3 vW;void main(){vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1);vW=vec3(mix(uF.x,uF.y,q.x),0.,mix(uF.z,uF.w,q.y)+uO);gl_Position=uM*vec4(vW,1);}`;
+const FS_B = RAU + LICHT + `in vec3 vW;uniform int uArt;uniform float uGl;out vec4 aus;void main(){vec3 n=vec3(0,1,0),al;float ra=.35,sp=uGl;vec2 q=vW.xz;float px=length(fwidth(q))+1e-4;
+    if(uArt==1){al=vec3(.0085,.036,.034);vec2 g=abs(fract(q*4.)-.5);float w=clamp(1.-px*5.,0.,1.);al*=1.+.35*w*(smoothstep(.36,.5,g.x)-smoothstep(.36,.5,g.y));vec2 v=fract(q/1.13)-.5;float h=h1(floor(q/1.13));float d=length(v);float r=smoothstep(.10+px,.10,d)*step(.80,h);al=mix(al,vec3(.55,.33,.12),r*.7);al=mix(al,vec3(.006),smoothstep(.05+px,.05,d)*r);float l=smoothstep(.02+px,.02,abs(abs(q.x)-19.6));al=mix(al,vec3(.5),l*.5);}
+    else{vec2 g=abs(fract(q/2.9)-.5);float f=smoothstep(.492-px*.4,.5,max(g.x,g.y));al=vec3(.070,.078,.088)*(.86+.2*h1(floor(q/2.9)))*(1.-.6*f*clamp(1.3-px*4.,0.,1.));n=normalize(vec3((h1(floor(q/2.9))-.5)*.006,1.,(h1(floor(q/2.9)+9.)-.5)*.006));ra=.12;}
+    vec3 v=normalize(uP-vW);float fr=.05+.95*pow(1.-max(v.y,0.),5.);vec3 c=licht(vW,n,al,0.,ra,1.);if(uArt!=1){float z=vW.z-uTorZ;c=al*uHim*.62+al*GLUT*uTorL*26./(24.+z*z);}float d=length(vW-uP),ne=exp(-d*uDi-d*d*uDi*uDi*.35);aus=vec4(dunst(c,vW),1.-clamp(fr*sp*2.2,0.,.72)*ne);}`;
+const VS_F = `uniform mat4 uM;uniform float uO,uR,uY;out vec3 vW;out vec2 vU;void main(){int i=gl_VertexID/6,c=gl_VertexID%6;if(c==3)c=2;else if(c==4)c=1;else if(c==5)c=3;float a=float(i%64+(c&1))/64.*6.283185,z=-float(i/64+(c>>1))/28.*70.;vU=vec2(a,z);vW=vec3(cos(a)*uR,uY+sin(a)*uR,z+uO);gl_Position=uM*vec4(vW,1);}`;
+const FS_F = RAU + LICHT + `in vec3 vW;in vec2 vU;uniform float uT,uY;out vec4 aus;
+float str(float n,float k,float v,float se){float x=(vU.x*n+vU.y*k)/6.2832+uT*v,i=floor(x),f=abs(x-i-.5);float w=fwidth(x);float l=smoothstep(.10+w,.0,f)*min(1.,.12/(w+.02));return l*smoothstep(.35,.9,vn(vec2(i*7.3+se,vU.y*.11+uT*3.*sign(k)+se*9.)));}
+void main(){vec3 n=vec3(-cos(vU.x),-sin(vU.x),0.),v=normalize(uP-vW);float co=abs(dot(n,v)),gr=pow(1.-co,3.);float z=vU.y;
+    vec3 c=mix(vec3(.010,.032,.060),vec3(.16,.34,.52),gr*.85);float sa=vn(vec2(vU.x*9.,z*.05+uT*.7))*.6+vn(vec2(vU.x*31.,z*.16+uT*1.9))*.4;c*=.55+1.1*sa*sa;
+    c+=vec3(.42,.72,1.)*(str(8.,1.05,.0,1.)+str(8.,-1.05,.0,2.)+.6*str(14.,.62,.02,3.)+.6*str(14.,-.62,-.02,4.))*(.35+gr);
+    float p=mod(z+uT*46.,33.)-16.;c+=GLUT*(exp(-p*p*.5)*1.5+exp(-max(p,0.)*.35)*step(0.,p)*.35)*(.35+.9*sa);
+    vec3 q=vec3(0,uTor.y,uTorZ)-vW;c+=GLUT*uTorL*9./(20.+dot(q,q))*(.3+gr);float dp=-(vW.z-uP.z)-uPuls;c+=vec3(1.,.62,.32)*exp(-dp*dp*.10)*step(.1,uPuls)*.8;aus=vec4(dunst(c,vW),1);}`;
+const GRUND = `float gr(vec2 p){return (vn(p*.13)-.5)*2.6+(vn(p*.41+7.)-.5)*.8+smoothstep(6.,26.,abs(p.x))*5.5*vn(p*.07+3.)-.4-smoothstep(-7.,3.,p.y)*16.;}float kx(float z){return 2.6*sin(z*.075+.8)+1.1*sin(z*.19);}
+`;
+const VS_M = RAU + GRUND + `uniform mat4 uM;uniform float uO;out vec3 vW;void main(){int i=gl_VertexID/6,c=gl_VertexID%6;if(c==3)c=2;else if(c==4)c=1;else if(c==5)c=3;vec2 g=vec2(float(i%90+(c&1))/90.-.5,-float(i/90+(c>>1))/100.);vec2 q=vec2(g.x*84.*(.35+1.3*abs(g.x)),g.y*76.+3.);vW=vec3(q.x,gr(q),q.y+uO);gl_Position=uM*vec4(vW,1);}`;
+const FS_M = RAU + GRUND + LICHT + `in vec3 vW;uniform float uO,uT;out vec4 aus;void main(){vec2 q=vec2(vW.x,vW.z-uO);float e=.12,h=gr(q);vec2 g=vec2(gr(q+vec2(e,0))-h,gr(q+vec2(0,e))-h)/e;float px=length(fwidth(q)),w=clamp(1.2-px*4.,0.,1.);float s=q.y*3.4+2.2*vn(q*.5)+q.x*.5;g+=vec2(.05,.22)*cos(s)*w*(.4+.6*vn(q*.3+2.));g+=(vec2(vn(q*9.),vn(q*9.+31.))-.5)*.22*w;vec3 n=normalize(vec3(-g.x,1.,-g.y));
+    float dk=abs(q.x-kx(q.y));float ao=.45+.55*smoothstep(.1,1.4,dk);vec3 al=vec3(.20,.185,.155)*(.7+.5*vn(q*1.3))*(.85+.3*h1(floor(q*26.)));vec3 c=licht(vW,n,al,0.,.9,ao);float z=q.y;float p=mod(z+uT*30.,24.);c+=al*GLUT*exp(-dk*.9)*(.25+3.2*exp(-p*.45));
+    float ka=pow(vn(q*.8+uT*.25)*.5+vn(q*1.7-uT*.31)*.5,5.);c+=al*uLam*vec3(.3,.7,.9)*ka*1.4*exp(-length(vW-uP)*.06);float dp=-(vW.z-uP.z)-uPuls;c+=al*vec3(1.,.62,.32)*exp(-dp*dp*.10)*step(.1,uPuls)*2.;aus=vec4(dunst(c,vW),1);}`;
+const VS_R = RAU + GRUND + `uniform mat4 uM;uniform float uO;out vec3 vW,vN;out vec2 vU;void main(){int i=gl_VertexID/6,c=gl_VertexID%6;if(c==3)c=2;else if(c==4)c=1;else if(c==5)c=3;float a=float(i%14+(c&1))/14.*6.283185,z=-float(i/14+(c>>1))/190.*70.;float v=mod(z+11.,31.)-15.5,k=smoothstep(3.6,2.2,abs(v)),r=.36+.42*k;vec3 m=vec3(kx(z),gr(vec2(kx(z),z))+.30+.30*k,z);vec3 t=normalize(vec3(kx(z+.1)-kx(z-.1),0.,.2)),s=vec3(t.z,0,-t.x);vN=s*cos(a)+vec3(0,1,0)*sin(a);vW=m+vN*r+vec3(0,0,uO);vU=vec2(z,k);gl_Position=uM*vec4(vW,1);}`;
+const FS_R = RAU + LICHT + `in vec3 vW,vN;in vec2 vU;uniform float uT;out vec4 aus;void main(){vec3 n=normalize(vN);float w=clamp(1.3-fwidth(vU.x)*5.,0.,1.);float ri=sin(vU.x*9.+atan(n.y,n.x)*2.)*w;n=normalize(n+vec3(0,0,ri*.25*(1.-vU.y)));vec3 al=mix(vec3(.10,.10,.095)*(.7+.6*vn(vU*vec2(3.,1.)+n.xy*2.)),vec3(.15,.15,.14),vU.y);vec3 c=licht(vW,n,al,vU.y*.7,.5,.5+.5*n.y);
+    float p=mod(vU.x+uT*30.,24.);c+=GLUT*(exp(-p*.75)*1.5+exp(-(24.-p)*2.)*1.4)*(.04+.96*(1.-vU.y))*(.7+.3*ri);c+=GLUT*.02;c+=GLUT*vU.y*smoothstep(.10,.0,abs(fract(vU.x*.8)-.5)-.36)*.5;aus=vec4(dunst(c,vW),1);}`;
+const VS_S = `layout(location=0)in vec4 a0;layout(location=1)in vec4 a1;uniform mat4 uM;uniform vec3 uP,uV;uniform vec2 uB;uniform float uWr,uPx,uT;out vec2 vQ;flat out vec4 vA;flat out vec3 vC;
+void main(){vec3 p=a0.xyz;if(uWr>.5){vec3 B=vec3(34.,22.,48.);p+=vec3(.5*sin(uT*.3+a1.w*40.),-.25*uT,.4*sin(uT*.23+a1.w*70.));p=mod(p-uP+B*.5,B)-B*.5+uP;}vec4 a=uM*vec4(p,1),b=uM*vec4(p-uV*uWr,1);gl_Position=vec4(3,3,3,1);vQ=vec2(0);vA=vec4(1);vC=a1.rgb;if(a.w<.5||b.w<.3)return;
+    vec2 A=(a.xy/a.w*.5+.5)*uB,Bq=(b.xy/b.w*.5+.5)*uB,d=A-Bq;float l=length(d);vec2 t=l>.02?d/l:vec2(1,0);l=min(l,.25*uB.y);float px=uPx/a.w,s=a0.w*px,r=max(s,.8),R=r*1.6+1.;if(uWr>.5)vC*=smoothstep(.5,3.,a.w)*smoothstep(26.,16.,a.w)*min(1.,s*s/.5)*pow(2.*r/(2.*r+l),.8);
+    vec2 u=vec2(gl_VertexID&1,gl_VertexID>>1),o=vec2(u.x>.5?R:-R-l,(u.y*2.-1.)*R);vQ=o;vA=vec4(r,l,uWr,0);gl_Position=vec4((A+t*o.x+vec2(-t.y,t.x)*o.y)/uB*2.-1.,a.z/a.w,1);}`;
+const FS_S = `in vec2 vQ;flat in vec4 vA;flat in vec3 vC;out vec4 aus;void main(){float x=vQ.x>0.?vQ.x:min(0.,vQ.x+vA.y),d=length(vec2(x,vQ.y));float g=exp(-d*d/(vA.x*vA.x)*1.3),s=smoothstep(vA.x+1.2,vA.x-1.2,d)*(.7+.3*smoothstep(.6,1.,d/vA.x));aus=vec4(vC*(vA.z>.5?g:s),1);}`;
+const VS_D = `uniform mat4 uM;uniform vec4 uF;out vec2 vU;out vec3 vW;void main(){vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1);vU=q*2.-1.;vW=vec3(vU.x*uF.x,uF.z+vU.y*uF.y,.02);vU*=uF.xy;gl_Position=uM*vec4(vW,1);}`;
+// Bildschirm: Antwort baut sich in Kacheln auf, dicht davor sieht man die drei Farben jedes Bildpunkts
+const FS_D = RAU + `uniform sampler2D uS;uniform vec3 uP;uniform vec4 uF,uTx;uniform float uT,uBau;in vec2 vU;in vec3 vW;out vec4 aus;void main(){
+    vec2 q=vU;float st=floor((1.-uBau)*5.999),g=.16*exp2(st);if(st<.5)g=.001;vec2 i=(floor(q/g)+.5)*g;float an=step(h1(floor(q/1.28)),clamp(uBau*7.-3.*(q.y/uF.y*-.5+.5),0.,1.));float m=textureLod(uS,i*uTx.xy+.5,st<.5?0.:st+1.).r;if(st<.5){float w=fwidth(q.x)*uTx.z*.9;m=smoothstep(.5-clamp(w,.02,.45),.5+clamp(w,.02,.45),m);}m*=an;
+    vec3 c=mix(vec3(.012,.015,.021)*(1.1-.35*length(q/uF.xy)),mix(vec3(1.,.38,.09),vec3(1.,.60,.27),q.y/uF.y*1.1+.5)*1.12,m);c+=vec3(1.,.44,.12)*textureLod(uS,q*uTx.xy+.5,5.5).r*.035*uBau;
+    float cur=smoothstep(.0,.02,fract(uT*.8)-.5)*(1.-step(.02,uBau));c+=vec3(1.,.6,.3)*cur*step(abs(q.x+uF.x*.80),.35)*step(abs(q.y-uF.y*.62),.75);
+    vec2 s=q/.085;float w=length(fwidth(s));float na=clamp(1.2-w*3.2,0.,1.);if(na>.0){vec2 f=fract(s);float k=f.x*3.;vec3 sub=vec3(step(k,1.),step(1.,k)*step(k,2.),step(2.,k));float ff=smoothstep(.06,.14,f.y)*smoothstep(.95,.87,f.y)*smoothstep(.08,.2,fract(k))*smoothstep(.95,.8,fract(k));c=mix(c,c*sub*ff*4.2,na);}
+    vec3 v=normalize(uP-vW);c+=vec3(.010,.013,.020)*pow(1.-abs(v.z),3.);aus=vec4(c,1);}`;
+const FS_H = RAU + `uniform vec3 uX,uY,uZ,uNeb;uniform vec2 uB;uniform float uW;out vec4 aus;void main(){vec2 q=gl_FragCoord.xy/uB*2.-1.;vec3 d=normalize(uZ+uX*q.x+uY*q.y),c=uNeb;if(uW<.5&&d.z<0.){float e=d.y/length(d.xz);c=mix(vec3(.052,.040,.040),vec3(.010,.017,.036),smoothstep(-.04,.45,e));c+=vec3(.10,.05,.025)*exp(-abs(e+.02)*9.);float a=atan(d.x,-d.z)*17.,i=floor(a),h=.02+.20*h1(vec2(i,3.))*h1(vec2(i,8.));c=mix(c,vec3(.010,.012,.020),smoothstep(.004,-.004,e-h));}aus=vec4(c,1);}`;
+// Schriftlicht im Dunst: die Leuchtfläche streut in die Luft
+const FS_G = `uniform vec3 uX,uY,uZ,uP;uniform vec4 uTor;uniform float uTorZ,uSt;uniform vec2 uB;out vec4 aus;void main(){vec2 q=gl_FragCoord.xy/uB*2.-1.;vec3 d=normalize(uZ+uX*q.x+uY*q.y);float t=(uTorZ-uP.z)/(abs(d.z)>.001?d.z:.001);if(t<0.)t=400.;vec2 h=uP.xy+d.xy*t-vec2(0,uTor.y);vec2 k=max(abs(h)-uTor.xz*.9,0.);float r=length(k)/(4.+t*.16);aus=vec4(vec3(1.,.43,.11)*uSt/(1.+r*r*3.),1);}`;
+const FS_AB = `uniform sampler2D uS;uniform vec2 uB;out vec4 aus;void main(){vec2 u=gl_FragCoord.xy/uB,p=.5/uB;aus=min((texture(uS,u+vec2(-p.x,-p.y))+texture(uS,u+vec2(p.x,-p.y))+texture(uS,u+vec2(-p.x,p.y))+texture(uS,u+p))*.25,vec4(40.));}`;
+const FS_AUF = `uniform sampler2D uS;uniform vec2 uB;uniform float uK;out vec4 aus;void main(){vec2 u=gl_FragCoord.xy/uB,p=1./uB;vec4 c=texture(uS,u)*.25;c+=(texture(uS,u+vec2(p.x*1.4,0))+texture(uS,u-vec2(p.x*1.4,0))+texture(uS,u+vec2(0,p.y*1.4))+texture(uS,u-vec2(0,p.y*1.4)))*.125;c+=(texture(uS,u+p)+texture(uS,u-p)+texture(uS,u+vec2(p.x,-p.y))+texture(uS,u+vec2(-p.x,p.y)))*.0625;aus=c*uK;}`;
+const FS_E = RAU + `uniform sampler2D uS,uG;uniform vec2 uB,uMi;uniform float uT,uHell,uZug;out vec4 aus;void main(){vec2 u=gl_FragCoord.xy/uB,z=(uMi-u)*uZug;float r=length((u-uMi)*vec2(uB.x/uB.y,1.));z*=smoothstep(.12,.8,r);float j=h1(gl_FragCoord.xy+17.);vec3 c=vec3(0);if(uZug>.002){for(int i=0;i<7;i++)c+=textureLod(uS,u+z*(float(i)+j)/7.,0.).rgb;c/=7.;}else c=textureLod(uS,u,0.).rgb;
+    c+=textureLod(uG,u,0.).rgb*.085;vec2 v=(u-.5)*vec2(min(uB.x/uB.y,1.4),1.);c*=(1.-.72*dot(v,v))*uHell*1.25;c=c*(2.51*c+.03)/(c*(2.43*c+.59)+.14);c=pow(clamp(c,0.,1.),vec3(1./2.2));c=mix(c,c*c*(3.-2.*c),.42);float n=h1(gl_FragCoord.xy+fract(uT)*61.)+h1(gl_FragCoord.xy*1.3+17.+fract(uT*.7)*37.)-1.;c+=n*(.012*(1.-c)+1./255.);aus=vec4(c,1);}`;
+const FS_0 = `uniform sampler2D uS;uniform vec4 uTx;uniform vec2 uB,uF;out vec4 aus;void main(){vec2 q=(gl_FragCoord.xy/uB*2.-1.)*uF;float m=texture(uS,vec2(q.x,q.y)*uTx.xy+.5).r;aus=vec4(mix(vec3(.030,.038,.052),vec3(1.,.72,.42),smoothstep(.35,.65,m)),1);}`;
+
+function programm(vs, fs) { const p = gl.createProgram(); for (const [t, q] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const s = gl.createShader(t); gl.shaderSource(s, KOPF + q); gl.compileShader(s); gl.attachShader(p, s); } gl.linkProgram(p); return { p, u: null }; }
+const steht = q => !par || gl.getProgramParameter(q.p, par.COMPLETION_STATUS_KHR);
+function pruef(q) { if (q.u) return; if (!gl.getProgramParameter(q.p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(q.p) + ' ' + gl.getAttachedShaders(q.p).map(s => gl.getShaderInfoLog(s)).join(' ')); q.u = {}; const n = gl.getProgramParameter(q.p, gl.ACTIVE_UNIFORMS) || 0; for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(q.p, i).name; q.u[a] = gl.getUniformLocation(q.p, a); } }
+const setz = (u, w) => { for (const k in w) { const o = u[k], v = w[k]; if (!o) continue; if (typeof v === 'number') { if (k === 'uArt') gl.uniform1i(o, v); else gl.uniform1f(o, v); } else if (v.length === 2) gl.uniform2fv(o, v); else if (v.length === 3) gl.uniform3fv(o, v); else if (v.length === 4) gl.uniform4fv(o, v); else gl.uniformMatrix4fv(o, false, v); } };
+const nimm = (q, w) => { pruef(q); gl.useProgram(q.p); setz(q.u, w); return q.u; }, binde = (u, name, t, n) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(u[name], n); };
+function zielbild(b, h) { b = Math.max(2, Math.round(b)); h = Math.max(2, Math.round(h)); const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); if (HDR) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, b, h, 0, gl.RGBA, gl.HALF_FLOAT, null); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, b, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); for (const f of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, f, gl.LINEAR); for (const f of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, f, gl.CLAMP_TO_EDGE); const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f, b, h }; }
+function ziele() {
+    for (const k in Zi) { const z = Zi[k]; if (z.t) gl.deleteTexture(z.t); if (z.r) z.r.forEach(r => gl.deleteRenderbuffer(r)); gl.deleteFramebuffer(z.f); } const b = el.width, h = el.height, art = HDR ? gl.RGBA16F : gl.RGBA8; Zi = { bild: zielbild(b, h) }; for (let i = 0; i < 6; i++) Zi['g' + i] = zielbild(b / (2 << i), h / (2 << i));
+    const f = gl.createFramebuffer(), r = [gl.createRenderbuffer(), gl.createRenderbuffer()]; gl.bindFramebuffer(gl.FRAMEBUFFER, f); const ms = gl.getInternalformatParameter(gl.RENDERBUFFER, art, gl.SAMPLES), n = Math.min(4, ms && ms.length ? ms[0] : 0);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, r[0]); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, art, b, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, r[0]); gl.bindRenderbuffer(gl.RENDERBUFFER, r[1]); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, gl.DEPTH_COMPONENT24, b, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, r[1]); Zi.ms = { f, r, b, h };
+}
+let schriftbild = null, schriftmass = null;
+function schrift() {                                               // Schrift für den Bildschirm
+    const S = TOR.S, c = document.createElement('canvas'); c.width = hoch ? 512 : 1024; c.height = hoch ? 1024 : 512; const g = c.getContext('2d'), br = 2 * schirm.a, k = c.width / br * TOR.cap * (hoch ? 1.14 : 1.02); g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#fff'; for (const l of S.z) { g.setTransform(k, 0, 0, k, c.width / 2 + (l.x - S.b / 2) * k, c.height / 2 + (l.y - S.h / 2) * k); g.fill(new Path2D(l.pfad)); }
+    schriftbild = c; schriftmass = [1 / br, c.width / c.height / br, c.width / br, 0];
+}
+function schriftTex() { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, schriftbild); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; }
+const lage = (daten, felder, st) => { const v = gl.createVertexArray(), b = gl.createBuffer(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, daten, gl.STATIC_DRAW); felder.forEach(([n, w], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, st * 4, w * 4); gl.vertexAttribDivisor(i, 1); }); gl.bindVertexArray(null); return { v, b, n: daten.length / st }; };
+function koerper() { if (G.w) for (const w of G.w) { gl.deleteVertexArray(w.v); gl.deleteBuffer(w.b); } G.w = welten.map(w => lage(w, [[4, 0], [4, 4], [4, 8], [4, 12]], 16)); if (G.tS) gl.deleteTexture(G.tS); schrift(); G.tS = schriftTex(); G.hoch = hoch; }
+function aufbau() {
+    HDR = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float')); par = gl.getExtension('KHR_parallel_shader_compile'); bereit = false; Zi = {}; P = {}; P0 = programm(VOLL, FS_0); G = { leer: gl.createVertexArray() }; schrift(); G.tS = schriftTex();
+}
+function aufbau2() {
+    P = { k: programm(VS_K, FS_K), b: programm(VS_B, FS_B), f: programm(VS_F, FS_F), m: programm(VS_M, FS_M), r: programm(VS_R, FS_R), s: programm(VS_S, FS_S), d: programm(VS_D, FS_D), h: programm(VOLL, FS_H), g: programm(VOLL, FS_G), ab: programm(VOLL, FS_AB), auf: programm(VOLL, FS_AUF), e: programm(VOLL, FS_E) }; koerper();
+    saat = 5; const s = []; for (let i = 0; i < 620; i++) { const h = .35 + .65 * zuf(); s.push(zuf() * 34, zuf() * 22, zuf() * 48, .5 + zuf(), h, h, h, zuf()); } G.staub = lage(new Float32Array(s), [[4, 0], [4, 4]], 8);
+    const c = []; for (let i = 0; i < 900; i++) { const d = 90 + zuf() * 220, x = (zuf() * 2 - 1) * d * 2.9, y = -8 + zuf() * zuf() * d * .34, f = wahl([[1, .55, .22], [1, .70, .38], [1, .42, .16], [.62, .78, 1], [1, .22, .12], [1, .82, .60]]), h = .05 + .30 * zuf() * zuf(); c.push(x, y, -30 - d, (.0105 + .006 * zuf()) * (d + 60), f[0] * h, f[1] * h, f[2] * h, zuf()); } G.stadt = lage(new Float32Array(c), [[4, 0], [4, 4]], 8);
+}
+let puls = 0;
+function bild(t) {
+    const b = el.width, h = el.height, E = env, X = kam.r.map(v => v * kam.tx), Y = kam.u.map(v => v * kam.ty);
+    if (!bereit) {                                                 // Vorstufe: nur die Schrift, der Rest wird im Hintergrund übersetzt
+        WURZEL.dataset.vorstufe = '1'; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, b, h); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); const k = TOR.b / 2 / (hoch ? .72 : .70), u = nimm(P0, { uB: [b, h], uF: [k, k * h / b], uTx: schriftmass }); binde(u, 'uS', G.tS, 0); gl.bindVertexArray(G.leer); gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (!P.k) { if (erst++ > 0) aufbau2(); return true; } if (Object.values(P).every(steht)) { bereit = true; ziele(); document.getElementById('ersatz').style.visibility = 'hidden'; } return true;
+    }
+    delete WURZEL.dataset.vorstufe; if (Zi.bild.b !== b || Zi.bild.h !== h) ziele(); if (G.hoch !== hoch) koerper();
+    const w = kam.w, zi = w ? -L * w : 0, bau = t < 30 ? 1 : klemm((t - 60.9) / 3.0, 0, 1), torL = w ? 1 : .15 + .85 * bau;
+    const U = { uM: kam.M, uP: kam.p, uHim: E.h, uBod: E.b, uStr: E.s, uNeb: E.n, uDi: E.d, uTor: w ? [TOR.b / 2, TOR.my, TOR.h / 2, 0] : [schirm.a * .8, schirm.y, schirm.b * .5, 0], uTorZ: zi, uTorL: E.t * torL, uLam: E.l, uPuls: puls, uT: uhr % 1200, uB: [b, h], uX: X, uY: Y, uZ: kam.f, uPx: h / 2 / kam.ty, uTorE: 1, uWeich: 1, uDruck: .30 * weich(7.3, 7.9, t) * (t < 30 ? 1 : 0), uSp: 1, uO: 0, uGrund: 0, uW: w };
+    gl.bindFramebuffer(gl.FRAMEBUFFER, Zi.ms.f); gl.viewport(0, 0, b, h); gl.clearColor(E.n[0], E.n[1], E.n[2], 1); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (!w) { gl.depthMask(false); nimm(P.h, U); gl.bindVertexArray(G.leer); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); nimm(P.s, { ...U, uWr: 0, uV: [0, 0, 0] }); gl.bindVertexArray(G.stadt.v); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, G.stadt.n); gl.disable(gl.BLEND); gl.depthMask(true); }
+    const zeige = w ? [w] : [0]; if (w && w < 6) zeige.push(w + 1); if (w > 1 && (kam.f[2] > -.4 || -kam.p[2] - L * (w - 1) < 1.5)) zeige.push(w - 1);
+    for (const k of zeige) {
+        const uO = k ? -L * (k - 1) : 0, V = { ...U, uO, uTorZ: k ? -L * k : 0, uGrund: k === 1 || k === 5 ? 1 : 0, uTorL: k === w ? U.uTorL : UM[k].t, uDi: k === w + 1 ? E.d * (1 + (k === 6 ? 2.4 : .7) * weich(8, 34, kam.p[2] - zi)) : E.d }, g = G.w[k], alle = p => { nimm(P.k, p); gl.bindVertexArray(g.v); gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, g.n); };
+        if (k === 1 || k === 5) {                                  // glänzender Boden: gespiegelte Welt darunter, der Boden deckt sie teilweise zu
+            alle({ ...V, uSp: -1, uP: [kam.p[0], -kam.p[1], kam.p[2]] }); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); nimm(P.b, { ...V, uArt: k, uGl: UM[k].g, uF: [-60, 60, -L, k === 1 ? 12 : 0] }); gl.bindVertexArray(G.leer); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.disable(gl.BLEND);
+        }
+        alle(V); gl.bindVertexArray(G.leer);
+        if (k === 2) { nimm(P.f, { ...V, uR: hoch ? 13 : 19, uY: TOR.my }); gl.drawArrays(gl.TRIANGLES, 0, 64 * 28 * 6); }
+        if (k === 3) { nimm(P.m, V); gl.drawArrays(gl.TRIANGLES, 0, 90 * 100 * 6); nimm(P.r, V); gl.drawArrays(gl.TRIANGLES, 0, 14 * 190 * 6); }
+        if (k === 0) { const u = nimm(P.d, { ...V, uF: [schirm.a, schirm.b, schirm.y, 0], uTx: schriftmass, uBau: bau }); binde(u, 'uS', G.tS, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
+    }
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
+    if (E.p[0] > .01 && w) { const v = kam.v * L / S1 * 1.6, q = E.p; nimm(P.s, { ...U, uWr: 1, uV: [0, 0, -v * (WENIG ? .01 : .035)], uPx: U.uPx * q[1] }); gl.blendColor(q[0], q[0], q[0], 1); gl.blendFunc(gl.CONSTANT_COLOR, gl.ONE); gl.bindVertexArray(G.staub.v); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, G.staub.n); gl.blendFunc(gl.ONE, gl.ONE); }
+    gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(G.leer); const dz = kam.p[2] - zi; nimm(P.g, { ...U, uSt: w ? E.t * .024 * weich(0, 9, dz) : .012 * torL * (kam.f[2] < 0 ? 1 : 0) }); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.BLEND); gl.depthMask(true);
+    // Kantenglättung auflösen, Lichthof, Schlussbild
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, Zi.ms.f); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, Zi.bild.f); gl.blitFramebuffer(0, 0, b, h, 0, 0, b, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    let q = Zi.bild, u; for (let i = 0; i < 6; i++) { const z = Zi['g' + i]; gl.bindFramebuffer(gl.FRAMEBUFFER, z.f); gl.viewport(0, 0, z.b, z.h); u = nimm(P.ab, { uB: [z.b, z.h] }); binde(u, 'uS', q.t, 0); gl.drawArrays(gl.TRIANGLES, 0, 3); q = z; }
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); for (let i = 4; i >= 0; i--) { const z = Zi['g' + i]; gl.bindFramebuffer(gl.FRAMEBUFFER, z.f); gl.viewport(0, 0, z.b, z.h); u = nimm(P.auf, { uB: [z.b, z.h], uK: .92 }); binde(u, 'uS', Zi['g' + (i + 1)].t, 0); gl.drawArrays(gl.TRIANGLES, 0, 3); } gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, b, h); const fz = -kam.f[2], mi = [.5 - .5 * kam.r[2] / Math.max(.3, fz) / kam.tx, .5 - .5 * kam.u[2] / Math.max(.3, fz) / kam.ty], zug = WENIG || !w ? 0 : Math.max(0, kam.v - .30) * .15 * weich(.2, .7, fz);
+    u = nimm(P.e, { uB: [b, h], uT: uhr % 97, uHell: kam.hell * (w ? 1.12 : 1), uZug: zug, uMi: mi }); binde(u, 'uS', Zi.bild.t, 0); binde(u, 'uG', Zi.g0.t, 1); gl.drawArrays(gl.TRIANGLES, 0, 3); return false;
+}
+
+// ---------------------------------------------------------------- Klang: jede Welt ihr eigener Raum; erst nach der ersten Berührung
+let ton = null;
+function klang() {
+    if (ton || RUHE) return; const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; const a = new AC(), m = a.createGain(), tp = a.createBiquadFilter(); m.gain.value = 0; m.gain.linearRampToValueAtTime(.42, a.currentTime + 3); tp.type = 'lowpass'; tp.frequency.value = 9000; tp.connect(m); m.connect(a.destination);
+    const n = a.createBuffer(1, a.sampleRate * 3, a.sampleRate), d = n.getChannelData(0); let l = 0; for (let i = 0; i < d.length; i++) { l = l * .96 + (Math.random() * 2 - 1) * .22; d[i] = l; } const hall = a.createConvolver(), hb = a.createBuffer(2, a.sampleRate * 3, a.sampleRate); for (let c = 0; c < 2; c++) { const h = hb.getChannelData(c); for (let i = 0; i < h.length; i++) h[i] = (Math.random() * 2 - 1) * Math.exp(-i / a.sampleRate * 2.2); } hall.buffer = hb; const hg = a.createGain(); hg.gain.value = .25; hall.connect(hg); hg.connect(tp);
+    const s = a.createBufferSource(); s.buffer = n; s.loop = true; const bp = a.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = .8; bp.frequency.value = 300; const wind = a.createGain(); wind.gain.value = 0; s.connect(bp); bp.connect(wind); wind.connect(tp); s.start();
+    const brumm = a.createGain(); brumm.gain.value = 0; for (const f of [55, 82.4, 110.3]) { const o = a.createOscillator(); o.type = 'triangle'; o.frequency.value = f; o.connect(brumm); o.start(); } brumm.connect(tp); ton = { a, m, tp, hall, bp, wind, brumm, w: -1, tick: 0 };
+}
+function gong(f, g, d) { const a = ton.a, j = a.currentTime; for (const [k, v] of [[1, 1], [2, .35], [3.01, .16]]) { const o = a.createOscillator(), q = a.createGain(); o.frequency.value = f * k; q.gain.setValueAtTime(0, j); q.gain.linearRampToValueAtTime(g * v, j + .02); q.gain.exponentialRampToValueAtTime(1e-4, j + d / k); o.connect(q); q.connect(ton.hall); q.connect(ton.tp); o.start(); o.stop(j + d); } }
+function toene(dt) {
+    if (!ton) return; const j = ton.a.currentTime, w = kam.w; ton.wind.gain.setTargetAtTime(w ? .03 + .30 * kam.v * kam.v : .012, j, .25); ton.bp.frequency.setTargetAtTime(220 + 900 * kam.v, j, .25); ton.tp.frequency.setTargetAtTime([5000, 9000, 7000, 650, 8000, 6500, 5200][w], j, .35); ton.brumm.gain.setTargetAtTime([.006, .010, .010, .020, .012, .030, .016][w], j, .5);
+    if (ton.w !== w) { if (ton.w >= 0) gong([220, 261.6, 329.6, 196, 293.7, 392, 440][w], .05, 3.2); ton.w = w; } ton.tick -= dt; if (ton.tick < 0) { ton.tick = w ? .11 + Math.random() * .22 : 1.4; if (w && w !== 3) gong([0, 1760, 2637, 0, 1319, 2093, 2349][w] * (Math.random() < .5 ? 1 : 1.5), .0035, .16); }
+}
+
+// ---------------------------------------------------------------- Eingabe
+const finger = new Map(); let tasten = {}, rad = 0, tempo = 1;
+const impuls = () => { puls = .2; if (ton) gong(523, .05, 2); };
+function eingabe() {
+    const wo = e => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    el.addEventListener('pointermove', e => { const [x, y] = wo(e), f = finger.get(e.pointerId); if (!f) { if (e.pointerType === 'mouse') { kam.mx = (x / sicht.b - .5) * .22; kam.my = -(y / sicht.h - .5) * .12; } return; } const dx = x - f.x, dy = y - f.y; f.x = x; f.y = y; f.weg += Math.hypot(dx, dy); if (f.weg > 5 && finger.size === 1) { const k = 2.4 * kam.ty / sicht.h; kam.gi -= dx * k; kam.ne = klemm(kam.ne + dy * k, -1.1, 1.1); kam.frei = 0; } });
+    el.addEventListener('pointerdown', e => { const [x, y] = wo(e); finger.set(e.pointerId, { x, y, weg: 0, t: performance.now() }); try { el.setPointerCapture(e.pointerId); } catch (f) { /* egal */ } klang(); });
+    const los = e => { const f = finger.get(e.pointerId); finger.delete(e.pointerId); if (f && f.weg < 9 && performance.now() - f.t < 320 && e.type === 'pointerup') impuls(); }; el.addEventListener('pointerup', los); el.addEventListener('pointercancel', los); el.addEventListener('pointerleave', () => { kam.mx = kam.my = 0; });
+    el.addEventListener('wheel', e => { e.preventDefault(); rad = klemm(rad - e.deltaY * .004, -1.2, 2.2); }, { passive: false }); for (const n of ['touchstart', 'touchmove', 'gesturestart', 'contextmenu']) el.addEventListener(n, e => e.preventDefault(), { passive: false });
+    el.addEventListener('keydown', e => { if (/^Arrow/.test(e.key)) { tasten[e.key] = 1; e.preventDefault(); } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!e.repeat) { klang(); impuls(); } } }); el.addEventListener('keyup', e => { delete tasten[e.key]; }); el.addEventListener('blur', () => { tasten = {}; });
+}
+let giX = 0, neX = 0;
+function besucher(dt) {
+    const jetzt = performance.now(); let halt = finger.size > 1 ? 1 : 0; for (const f of finger.values()) if (jetzt - f.t > 380 && f.weg < 40) halt = 1; if (tasten.ArrowUp) halt = 1; rad *= Math.exp(-dt * 1.1); const soll = Math.max(.12, 1 + halt * 1.5 + rad - (tasten.ArrowDown ? .85 : 0)); tempo += (soll - tempo) * (1 - Math.exp(-dt * 2.2));
+    if (tasten.ArrowLeft) { kam.gi -= dt * .8; kam.frei = 0; } if (tasten.ArrowRight) { kam.gi += dt * .8; kam.frei = 0; } if (finger.size) kam.frei = 0; else kam.frei += dt; const heim = weich(1.6, 4, kam.frei); if (heim > 0) { const d = Math.exp(-dt * 1.3 * heim); kam.gi = Math.atan2(Math.sin(kam.gi), Math.cos(kam.gi)) * d; if (Math.abs(giX) > 3.3) giX = Math.atan2(Math.sin(giX), Math.cos(giX)); kam.ne *= d; }
+    const k = 1 - Math.exp(-dt * 6); giX += (kam.gi - giX) * k; neX += (kam.ne - neX) * k; const h = 1 - Math.exp(-dt * 2.5); kam.hx = (kam.hx || 0) + ((kam.mx || 0) - (kam.hx || 0)) * h; kam.hy = (kam.hy || 0) + ((kam.my || 0) - (kam.hy || 0)) * h; kam.g = giX + kam.hx; kam.n = neX + kam.hy; if (puls > .1) { puls += dt * 46; if (puls > 90) puls = 0; }
+}
+
+// ---------------------------------------------------------------- Ablauf
+let letzte = 0, handle = 0, zeit = 0, stufe = 1, mittel = 16, folge = 0;
+function messen() { const b = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight; sicht = { b, h }; let d = Math.min(devicePixelRatio || 1, 1.6); d = Math.min(d, Math.sqrt(2.4e6 / (b * h))) * stufe; const pb = Math.max(2, Math.round(b * d)), ph = Math.max(2, Math.round(h * d)); if (pb !== el.width || ph !== el.height) { el.width = pb; el.height = ph; } const z = b < h * .95; if (!TOR || z !== hoch) bauen(z); }
+function schleife(j) {
+    handle = 0; if (verloren || document.hidden) return; const roh = j - letzte; letzte = j; const dt = klemm(roh / 1000, .001, .1);
+    if (!RUHE) { if (bereit && roh < 1500) { mittel += (roh - mittel) * .08; if (++folge > 50 && mittel > 34 && stufe > .55) { stufe *= .85; folge = 0; messen(); } else if (folge > 9 && mittel > 170 && stufe > .55) { stufe = Math.max(.55, stufe * .72); folge = 0; messen(); } } besucher(dt); const g = WENIG ? .25 : 1; uhr += dt * (WENIG ? .4 : 1); if (bereit) zeit = (zeit + dt * g * tempo) % LANG; kamera(zeit); toene(dt); }
+    const offen = bild(zeit); if (!RUHE || offen) handle = requestAnimationFrame(schleife);
+}
+const wecke = () => { if (!handle && !verloren) { letzte = performance.now() - 16; handle = requestAnimationFrame(schleife); } };
+function anfang() {
+    standbild(); gl = el.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' }); if (!gl) return ersatzbild();
+    const sicher = f => (...a) => { try { return f(...a); } catch (e) { console.error(e); verloren = true; ersatzbild(); } }; schleife = sicher(schleife);
+    sicher(() => { messen(); if (RUHE) { zeit = PARAM.has('zeit') ? +PARAM.get('zeit') % LANG : [1, T0 + S1 * .44, T0 + S1 * 2.5, T0 + S1 * 4.42][MOMENT] || 1; uhr = zeit; } kamera(zeit); aufbau(); eingabe(); bild(zeit); wecke(); })();
+    addEventListener('resize', () => { if (!verloren) { messen(); kamera(zeit); wecke(); } }); document.addEventListener('visibilitychange', () => { if (!document.hidden) wecke(); if (ton) document.hidden ? ton.a.suspend() : ton.a.resume(); });
+    el.addEventListener('webglcontextlost', e => { e.preventDefault(); verloren = true; cancelAnimationFrame(handle); handle = 0; }); el.addEventListener('webglcontextrestored', sicher(() => { verloren = false; erst = 0; aufbau(); wecke(); }));
+}
+requestAnimationFrame(() => setTimeout(anfang, 0));
+</script>
+</body>
+</html>

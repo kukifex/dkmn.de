@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<!--
+DKMN, Rechenfabrik
+Idee:    Das Innere eines Prozessors als riesige automatische Fabrik, gesehen von einem gleitenden Kran: Befehle kommen als Kisten an, werden entschlüsselt, warten
+         auf ihre Teile, laufen in beliebiger Reihenfolge durch die Maschinen und verlassen das Werk wieder der Reihe nach. Das Hochregal voller Erzeugnisse ist DKMN.
+Technik: WebGL2 ohne Bibliothek. Die Fabrik ist ein echtes Ablaufmodell im Takt; Körper gefast und gestapelt gezeichnet, Sonnenschatten, Lichtbahnen im Dunst, HDR.
+Richtig: Drei Befehle je Takt werden geholt und entschlüsselt, belegen der Reihe nach einen Platz im Umordnungspuffer und warten in der Reservierungsstation, bis
+         beide Eingaben da sind (zwei Lampen). Zwei Rechenwerke, Multiplizierer, Lader mit Treffer oder langem Weg, Sprungwerk. Hinter einem Sprung wird auf Verdacht
+         weitergearbeitet; war die Vorhersage falsch, fallen alle jüngeren Kisten durch die Klappen. Abgeschlossen wird streng der Reihe nach.
+Bedienen: ziehen = umsehen, halten oder Rad = Kranfahrt, tippen = Takt hochfahren, Pfeile und Eingabe ebenso.
+Schalter: ?ruhe  ?moment=1 (Wartefelder und Pressen)  2 (falsche Vorhersage)  3 (vor dem Hochregal)  ?zeit=Sekunde
+-->
+<html lang="de">
+<head>
+<script src="../helfer.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#14100c">
+<title>DKMN</title>
+<style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #14100c; overscroll-behavior: none; }
+    #buehne, #ersatz { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #buehne { z-index: 1; touch-action: none; cursor: grab; outline: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+    #buehne:active { cursor: grabbing; }
+    #buehne:focus-visible { outline: 2px solid #ffb35c; outline-offset: -5px; }
+    .ohne-gl #buehne { display: none; }
+    #ersatz { background: linear-gradient(#2a2118, #4a3622 60%, #14100c); }
+    h1 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<h1>DKMN</h1>
+<svg id="ersatz" aria-hidden="true" preserveAspectRatio="xMidYMid meet" fill="#ffc373"></svg>
+<canvas id="buehne" role="img" tabindex="0" aria-label="Eine automatische Fabrik im Inneren eines Prozessors; im Hochregal am Ende der Halle stehen die Erzeugnisse als DKMN"></canvas>
+<script>
+'use strict';
+// ---------------------------------------------------------------- Schalter
+const PARAM = new URLSearchParams(location.search), MOMENT = PARAM.has('moment') ? (+PARAM.get('moment') || 1) : 0, RUHE = PARAM.has('ruhe') || MOMENT > 0 || PARAM.has('zeit');
+const WENIG = matchMedia('(prefers-reduced-motion: reduce)').matches, el = document.getElementById('buehne'), WURZEL = document.documentElement;
+const klemm = (x, a, b) => x < a ? a : x > b ? b : x, mix = (a, b, t) => a + (b - a) * t;
+const weich = (a, b, x) => { x = klemm((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); }, ruck = x => { x = klemm(x, 0, 1); return x * x * x * (x * (x * 6 - 15) + 10); };
+let saat = 7; const zuf = () => { saat = (saat * 48271) % 2147483647; return saat / 2147483647; }, wahl = a => a[Math.floor(zuf() * a.length)];
+let wsaat = 11; const los = () => { wsaat = (wsaat * 48271) % 2147483647; return wsaat / 2147483647; };      // eigener Zufall für das Ablaufmodell
+
+// ---------------------------------------------------------------- Buchstaben: eigene Grotesk, Versalhöhe 1, y nach unten
+const GLYPHE = {
+    D: (w, s, b) => `M0 0H${w * .46}C${w * .82} 0 ${w} .2 ${w} .5S${w * .82} 1 ${w * .46} 1H0Z` +
+        `M${s} ${b}V${1 - b}H${w * .44}C${w - s - .09} ${1 - b} ${w - s} .73 ${w - s} .5S${w - s - .09} ${b} ${w * .44} ${b}Z`,
+    K: (w, s) => {
+        const a = s * 1.24, y1 = .40, y2 = y1 + s * 1.36, o = w - a - .015, t = .36, px = o + (s - o) * (1 - t) + a * .1, py = y1 * (1 - t);
+        return `M0 0H${s}V1H0Z M${o} 0H${w - .015}L${s} ${y2}V${y1}Z M${px} ${py + .06}L${w} 1H${w - a}L${s + (px - s) * .30} ${y1 + .13}Z`;
+    },
+    M: (w, s) => {
+        const d = s * 1.12, m = w / 2, v = .80;
+        return `M0 0H${s}V1H0Z M${w - s} 0H${w}V1H${w - s}Z M0 0H${d}L${m} ${v - s * 1.35}V${v}H${m - s * .32}Z M${w} 0L${m + s * .32} ${v}H${m}V${v - s * 1.35}L${w - d} 0Z`;
+    },
+    N: (w, s) => { const d = s * 1.12; return `M0 0H${s}V1H0Z M${w - s} 0H${w}V1H${w - s}Z M0 0H${d}L${w} 1H${w - d}Z`; }
+};
+function satz(zwei, s = .2, b = .17) {
+    const z = zwei ? [['D', 0, 0, .83], ['K', .97, 0, .87], ['M', 0, 1.2, .94], ['N', 1.08, 1.2, .76]] : [['D', 0, 0, .76], ['K', .90, 0, .79], ['M', 1.79, 0, .95], ['N', 2.90, 0, .77]];
+    const q = z.map(([c, x, y, w]) => ({ c, x, y, w, pfad: GLYPHE[c](w, s, b) }));
+    return { b: Math.max(...q.map(l => l.x + l.w)), h: zwei ? 2.2 : 1, z: q };
+}
+function standbild() {
+    const S = satz(innerWidth < innerHeight * .9), v = document.getElementById('ersatz');
+    v.setAttribute('viewBox', `${-.22 * S.b} ${-.6} ${S.b * 1.44} ${S.h + 1.2}`); v.innerHTML = S.z.map(l => `<path transform="translate(${l.x} ${l.y})" d="${l.pfad}"/>`).join('');
+}
+function ersatzbild() { WURZEL.classList.add('ohne-gl'); delete WURZEL.dataset.vorstufe; const v = document.getElementById('ersatz'); v.setAttribute('role', 'img'); v.setAttribute('aria-label', 'DKMN'); v.removeAttribute('aria-hidden'); v.style.visibility = ''; }
+
+// ---------------------------------------------------------------- Maße der Fabrik. Der Fluss läuft nach -z: Tor 34, Entschlüsselung 16, Wartefelder 6 bis -2, Maschinen -9, Puffer -21, Regal -34
+const ZR = -34, XS = [-14, -7, 0, 7, 14], ZS = [6, 3.4, .8, -1.8], ZM = -9, ZB = -21, NB = 24, XW = 32, bx = i => (i - (NB - 1) / 2) * 1.7;
+let hoch = false, R = null, HALLE = 23, LY = 20;                   // R: Regal
+function regal(z) {
+    hoch = z; HALLE = z ? 36 : 23.5; LY = HALLE - 3; const S = satz(z), n = 22, k = z ? .52 : .62, cap = n * k, y0 = z ? 5.2 : 4.4, c = document.createElement('canvas'), q = 12; c.width = Math.ceil(S.b * n) * q; c.height = Math.ceil(S.h * n) * q; const g = c.getContext('2d', { willReadFrequently: true });
+    g.fillStyle = '#fff'; for (const l of S.z) { g.setTransform(n * q, 0, 0, n * q, l.x * n * q, l.y * n * q); g.fill(new Path2D(l.pfad)); } const p = g.getImageData(0, 0, c.width, c.height).data, zellen = [[], [], [], []], voll = (x, y) => p[(klemm(Math.round(y * q), 0, c.height - 1) * c.width + klemm(Math.round(x * q), 0, c.width - 1)) * 4 + 3] > 127;
+    S.z.forEach((l, i) => { const o = Math.round(l.x * n), u = Math.round(l.y * n); for (let y = 0; y < n; y++) for (let x = 0; x < Math.round(l.w * n); x++) if (voll(o + x + .5, u + y + .5)) zellen[i].push({ x: (o + x + .5 - S.b * n / 2) * k, y: y0 + (S.h * n - u - y - .5) * k, t: -99, s: 0, raus: 0 }); });
+    let mx = S.z.map(l => (l.x + l.w / 2 - S.b / 2) * cap), Q = zellen; if (z) { Q = [zellen[0].concat(zellen[2]), zellen[1].concat(zellen[3])]; mx = [(mx[0] + mx[2]) / 2, (mx[1] + mx[3]) / 2]; }      // zwei Reihen: je Spalte ein Bediener
+    R = { S, k, cap, y0, b: S.b * cap, h: S.h * cap, zellen: Q, mx, eile: z ? .6 : 1, zeilen: Math.ceil(S.h * n) };
+}
+
+// ---------------------------------------------------------------- Ablaufmodell: ein Prozessor, der Befehle außer der Reihe ausführt und der Reihe nach abschließt
+const TAKT = .85;
+let W = null;
+function neuesWerk() {
+    wsaat = 4242; W = { t: 0, takt: 0, naechst: 0, kopf: 0, alle: [], fertig: new Map(), pause: 0, platz: XS.map(() => [null, null, null, null]), werk: XS.map(() => null), mast: R.mx.map((x, i) => ({ x, y: 1.4, z: 0, i, warte: [], job: null, zeiger: 0 })), funken: [], hin: XS.map(() => 0), fehler: -99 };
+    for (const z of R.zellen) { for (const c of z) { c.t = -los() * 60; c.s = los(); c.raus = 0; } for (let i = z.length - 1; i > 0; i--) { const j = Math.floor(los() * (i + 1)); [z[i], z[j]] = [z[j], z[i]]; } }
+}
+const fahre = (b, d, ...p) => { b.weg = { p: [b.p.slice(), ...p], t0: W.t, d }; let l = 0; b.weg.l = [0]; for (let i = 1; i < b.weg.p.length; i++) { l += Math.hypot(b.weg.p[i][0] - b.weg.p[i - 1][0], b.weg.p[i][1] - b.weg.p[i - 1][1], b.weg.p[i][2] - b.weg.p[i - 1][2]); b.weg.l.push(l); } };
+function wo(b) { const w = b.weg; if (!w) return; const s = ruck((W.t - w.t0) / w.d), L = w.l[w.l.length - 1] * s; let i = 1; while (i < w.l.length - 1 && w.l[i] < L) i++; const f = (L - w.l[i - 1]) / Math.max(1e-6, w.l[i] - w.l[i - 1]); for (let k = 0; k < 3; k++) b.p[k] = mix(w.p[i - 1][k], w.p[i][k], klemm(f, 0, 1)); if (s >= 1) b.weg = null; }
+const da = b => !b.weg;
+function takt() {
+    W.takt++; const A = W.alle;
+    // Abschluss streng der Reihe nach, höchstens drei
+    for (let i = 0; i < 3; i++) { const b = A.find(b => b.n === W.kopf && b.st === 'bucht'); if (!b || !da(b)) break; const m = W.mast.reduce((a, c) => c.warte.length < a.warte.length ? c : a); if (m.warte.length > 2) break; b.st = 'raus'; m.warte.push(b); fahre(b, TAKT * 2.6, [b.p[0], .75, -24.6], [m.x0 || R.mx[m.i], .75, -24.6], [R.mx[m.i], .75, -30.2]); W.kopf++; }
+    // Maschinen
+    for (let u = 0; u < 5; u++) {
+        const b = W.werk[u]; if (!b || !da(b)) continue; b.rest--; if (b.rest > 0) continue; W.werk[u] = null; W.fertig.set(b.n, W.takt); b.st = 'bucht'; b.roh = 0; b.heiss = W.t; const zq = -17 - (u % 2) * .9; fahre(b, TAKT * 2.1, [XS[u] - .6, .75, zq], [bx(b.bucht), .75, zq], [bx(b.bucht), .75, ZB]);
+        if (u === 4 && b.falsch) {                                 // Vorhersage falsch: alles Jüngere verwerfen und neu holen
+            W.fehler = W.t; W.pause = 3; for (const c of A) if (c.n > b.n && c.st !== 'weg' && c.st !== 'raus' && c.st !== 'mast' && c.st !== 'ende') { c.st = 'weg'; c.weg = null; c.tot = W.t + los() * .35; W.fertig.delete(c.n); }
+            W.naechst = b.n + 1; for (let k = 0; k < 5; k++) { if (W.werk[k] && W.werk[k].st === 'weg') W.werk[k] = null; W.platz[k] = W.platz[k].map(c => c && c.st === 'weg' ? null : c); }
+        }
+    }
+    // Ausgabe an freie Maschinen: der älteste Befehl, dessen Eingaben da sind
+    for (let u = 0; u < 5; u++) { if (W.werk[u]) continue; let best = null, j = -1; W.platz[u].forEach((b, i) => { if (b && da(b) && b.q.every(d => W.fertig.has(d) || d < W.kopf) && (!best || b.n < best.n)) { best = b; j = i; } }); if (best) { W.platz[u][j] = null; W.werk[u] = best; best.st = 'rechnet'; best.rest = [1, 1, 2, los() < .22 ? 6 : 1, 1][u]; best.dauer = best.rest; best.start = W.t; fahre(best, TAKT * 1.05, [XS[u] - .6, .75, ZS[j]], [XS[u] - .6, .75, ZM]); } }
+    // Verteilen: der Reihe nach, wenn Pufferplatz und Wartefeld frei sind
+    let frei = 3; for (const b of A.filter(b => b.st === 'band').sort((a, c) => a.n - c.n)) { if (!frei || !da(b) || b.n - W.kopf >= NB) break; let u = b.art; if (u === 0 && W.platz[1].filter(Boolean).length < W.platz[0].filter(Boolean).length) u = 1; const j = [3, 2, 1, 0].find(i => !W.platz[u][i]); if (j === undefined) break; W.platz[u][j] = b; b.u = u; b.st = 'warte'; b.bucht = b.n % NB; frei--; const zv = 11.3 - frei * .6; fahre(b, TAKT * 2.2, [b.p[0], .75, zv], [XS[u] - .6, .75, zv], [XS[u] - .6, .75, ZS[j]], [XS[u] + 1.3, .75, ZS[j]]); }
+    // Holen: drei je Takt auf drei Bändern
+    if (W.pause > 0) W.pause--; else if (A.filter(b => b.st === 'band').length < 9) for (let i = 0; i < 3; i++) { const n = W.naechst++, z = los(), art = z < .56 ? 0 : z < .71 ? 2 : z < .89 ? 3 : 4, q = []; for (let k = 0; k < 2; k++) if (los() < .42) q.push(n - 1 - Math.floor(los() * 10)); A.push({ n, art, q, st: 'band', roh: 1, bahn: i, falsch: art === 4 && los() < .15, p: [(i - 1) * 2.7, .75, 37], s: los() }); }
+    // Aufrücken auf den Bändern bis vor den Entschlüssler
+    for (let i = 0; i < 3; i++) A.filter(b => b.st === 'band' && b.bahn === i).sort((a, c) => a.n - c.n).forEach((b, k) => { const z = 13.6 + k * 2.5; if (Math.abs((b.weg ? b.weg.p[b.weg.p.length - 1][2] : b.p[2]) - z) > .05) fahre(b, TAKT * (b.p[2] > 34 ? 2.2 : 1.1), [b.p[0], .75, z]); });
+    W.alle = A.filter(b => !(b.st === 'weg' && W.t - b.tot > 2.2) && b.st !== 'ende'); for (const [n] of W.fertig) if (n < W.kopf - 40) W.fertig.delete(n);
+}
+function werk(dt) {                                                // Zeitschritt: Fahrten, Maschinen, Regalbediener, Funken
+    W.t += dt; if (W.t > (W.takt + 1) * TAKT) takt(); for (const b of W.alle) wo(b);
+    for (let u = 0; u < 5; u++) { const b = W.werk[u], an = b && da(b); W.hin[u] += ((an ? 1 : 0) - W.hin[u]) * (1 - Math.exp(-dt * 7)); if (an && !WENIG && (u < 2 ? W.t % .42 < dt : u === 2)) for (let i = 0; i < (u < 2 ? 14 : 2); i++) { const a = los() * 6.3, v = 1.5 + los() * 4.5; W.funken.push({ p: [XS[u] - .6 + Math.cos(a) * .4, u < 2 ? 1.35 : 1.7, ZM + Math.sin(a) * .4], v: [Math.cos(a) * v, 1 + los() * 4.2, Math.sin(a) * v], t: 0, l: .35 + los() * .8 }); } }
+    for (const f of W.funken) { f.t += dt; f.v[1] -= 9.8 * dt; for (let k = 0; k < 3; k++) f.p[k] += f.v[k] * dt; if (f.p[1] < .05) { f.p[1] = .05; f.v[1] *= -.35; f.v[0] *= .6; f.v[2] *= .6; } } if (W.funken.length) W.funken = W.funken.filter(f => f.t < f.l).slice(-260);
+    for (const m of W.mast) {                                      // Regalbediener: aufnehmen, fahren und heben zugleich, einschieben, zurück
+        const X0 = R.mx[m.i], Y0 = 1.4; if (!m.job && m.warte.length && da(m.warte[0])) { const b = m.warte.shift(), Z = R.zellen[m.i], c = Z[m.zeiger++ % Z.length], d = (Math.max(Math.abs(c.x - X0) / 10, Math.abs(c.y - Y0) / 7.5) + .55) * R.eile; m.job = { b, c, t0: W.t, a: .30 * R.eile, d, e: .45 * R.eile }; b.st = 'mast'; }
+        const j = m.job; if (!j) { m.x = X0; m.y = Y0; m.z = 0; continue; } const s = W.t - j.t0;
+        if (s < j.a) { m.x = X0; m.y = Y0; m.z = -1 + s / j.a; } else if (s < j.a + j.d) { const f = ruck((s - j.a) / j.d); m.x = mix(X0, j.c.x, f); m.y = mix(Y0, j.c.y, f); m.z = 0; }
+        else if (s < j.a + j.d + j.e) { m.x = j.c.x; m.y = j.c.y; const f = (s - j.a - j.d) / j.e; m.z = f; j.c.raus = f; if (f > .55 && j.b.st === 'mast') { j.b.st = 'ende'; j.c.t = W.t; } }
+        else if (s < j.a + 2 * j.d + j.e) { if (j.b.st === 'mast') { j.b.st = 'ende'; j.c.t = W.t; } j.c.raus = 0; const f = ruck((s - j.a - j.d - j.e) / j.d); m.x = mix(j.c.x, X0, f); m.y = mix(j.c.y, Y0, f); m.z = 1 - Math.min(1, f * 6); } else m.job = null;
+        if (j.b.st === 'mast') j.b.p = [m.x, m.y, m.z > 0 ? -32.1 - m.z * 2.6 : -32.1 - m.z * 1.9];
+    }
+}
+
+// ---------------------------------------------------------------- Körper. K = Quader, Z = Walze (Achse y, gedreht mit wx um x oder wz um z)
+let liste = [], runde = [];
+const K = (x, y, z, a, b, c, f, e = 0, art = 0, wy = 0, wz = 0, s0 = 0, m = 0, sd = -1) => liste.push(x, y, z, a, b, c, f[0], f[1], f[2], e, art, wy, wz, s0, sd < 0 ? zuf() : sd, m);
+const Z = (x, y, z, r, h, f, e = 0, art = 0, wx = 0, wz = 0, m = 0) => runde.push(x, y, z, r, h, r, f[0], f[1], f[2], e, art, wx, wz, 0, zuf(), m);
+const STAHL = [.055, .088, .092], DUNKEL = [.028, .034, .037], GELB = [.78, .44, .08], CREME = [.52, .48, .38], ZINK = [.52, .54, .54], MESSING = [.80, .56, .24], BETON = [.33, .30, .26], WARM = [1, .66, .34], ROT = [.62, .09, .03], KUPFER = [.82, .40, .20], Q4 = Math.PI / 2;
+function band(x, z, l, b) { K(x, .30, z, b + .1, .12, l, DUNKEL, 0, 5); for (const s of [-1, 1]) K(x + s * (b + .14), .48, z, .06, .16, l, GELB, 0, 2); for (let q = -l + .3; q < l; q += .56) Z(x, .49, z + q, .12, b, ZINK, 0, 0, 0, Q4, .8); for (let q = -l + .8; q < l; q += 2.6) for (const s of [-1, 1]) K(x + s * (b + .05), .12, z + q, .06, .14, .10, DUNKEL); }
+function halle() {
+    liste = []; runde = []; saat = 1905; const H = HALLE;
+    // linke Wand mit Fenstern (hier fällt die Sonne ein), rechte Wand, Stirnwand, Dach
+    for (let i = 0; i < 12; i++) { const z = 44 - i * 8; K(-XW, H / 2, z, .7, H / 2, 1.15, BETON, 0, 2); K(-XW + .9, H / 2, z, .28, H / 2, .32, STAHL, 0, 6); K(-XW - .5, 13, z - 4, .1, 6.4, 2.9, [1, .80, .56], 2.6, 7); for (const q of [-1.4, 0, 1.4]) K(-XW, 13, z - 4 + q, .09, 6.2, .06, DUNKEL); for (const y of [9.8, 12.9, 16]) K(-XW, y, z - 4, .09, .06, 2.9, DUNKEL); K(XW, H / 2, z, .7, H / 2, 1.15, BETON, 0, 2); K(XW - .9, H / 2, z, .28, H / 2, .32, STAHL, 0, 6); for (const [y, h] of [[6.2, 2], [13.2, 2]]) K(XW + .4, y, z - 4, .1, h, 2.6, [1, .58, .24], .42, 7); }
+    K(-XW, 3.4, 0, .5, 3.4, 48, BETON, 0, 2); K(-XW, (H + 19.4) / 2, 0, .5, (H - 19.4) / 2, 48, BETON, 0, 2); K(XW + .8, H / 2, 0, .3, H / 2, 48, [.20, .165, .13], 0, 2); K(0, H / 2, -45, XW, H / 2, .5, [.13, .115, .10], 0, 2); K(0, H / 2, 47, XW, H / 2, .5, [.13, .115, .10], 0, 2); K(0, H + .4, 0, XW + 3, .4, 50, [.10, .095, .09]);
+    for (let z = 44; z > -46; z -= 8) { K(0, H - 1.0, z, XW, .16, .22, STAHL); K(0, H - 3.0, z, XW, .13, .18, STAHL); for (let x = -30; x < 30; x += 4) { K(x + 1, H - 2, z, 1.42, .075, .075, STAHL, 0, 0, 0, .785); K(x + 3, H - 2, z, 1.42, .075, .075, STAHL, 0, 0, 0, -.785); } }
+    for (const x of [-22, 22]) K(x, H - 4.2, 0, .3, .42, 46, STAHL, 0, 6);      // Kranbahnen
+    for (let i = -2; i <= 2; i++) for (let j = -3; j <= 3; j++) { const x = i * 10.7, z = j * 12; Z(x, LY + 1.5, z, .05, 1.4, DUNKEL); Z(x, LY + .35, z, .95, .28, DUNKEL); Z(x, LY + .04, z, .80, .05, WARM, 5.5, 8); }
+    // Rohre und Kabelwege an der rechten Wand, Lüfterkanäle
+    for (let i = 0; i < 4; i++) Z(XW - 1.9, 17.5 + i * .85, 0, .30, 46, i === 1 ? MESSING : i === 3 ? ROT : ZINK, 0, 0, Q4, 0, .8); Z(24.5, H - 5.6, 0, 1.0, 45, ZINK, 0, 0, Q4, 0, .9); for (let z = 40; z > -44; z -= 6) Z(24.5, H - 5.6, z, 1.07, .12, ZINK, 0, 0, Q4, 0, .9);
+    // Laufstege mit Geländer
+    for (const s of [-1, 1]) { K(s * 25.5, 6.4, 3, 1.5, .10, 34, [.20, .20, .19], 0, 9); for (const q of [-1.45, 1.45]) { K(s * 25.5 + q, 7.5, 3, .035, .035, 34, GELB); K(s * 25.5 + q, 6.95, 3, .025, .025, 34, GELB); for (let z = 36; z > -31; z -= 2.8) K(s * 25.5 + q, 6.95, z, .03, .55, .03, GELB); } for (let z = 32; z > -30; z -= 11.2) for (const q of [-1.3, 1.3]) K(s * 25.5 + q, 3.2, z, .14, 3.2, .14, STAHL, 0, 6); }
+    // Einlauf: drei Rollenbänder; Entschlüssler: drei Torbögen mit Lichtvorhang
+    for (let i = 0; i < 3; i++) {
+        const x = (i - 1) * 2.7; band(x, 25.5, 12.7, .82); for (const s of [-1, 1]) { K(x + s * 1.14, 1.5, 16.4, .19, 1.5, .75, STAHL, 0, 2); K(x + s * .93, 1.35, 16.4, .02, .95, .10, WARM, 2.4, 1); } K(x, 3.15, 16.4, 1.35, .34, .85, STAHL, 0, 2); K(x, 2.78, 16.4, .85, .03, .10, WARM, 2.4, 1); K(x, 3.55, 16.4, .5, .12, .4, GELB, 0, 2);
+    }
+    K(0, 4.35, 16.4, 4.3, .10, .10, DUNKEL); for (let i = 0; i < 11; i++) Z((i - 5) * .72, 3.85, 16.1, .05, .5, KUPFER, 0, 0, 0, 0, .9);
+    // Verteilstrecke, Wartefelder, Maschinen
+    K(0, .30, 10.7, 1.3, .12, 17, DUNKEL, 0, 5, Q4); for (let i = 0; i < 60; i++) Z(-16.4 + i * .556, .49, 10.7, .12, 1.2, ZINK, 0, 0, Q4, 0, .8);
+    XS.forEach((x, u) => { band(x - .6, 1.6, 8.0, .60); for (const z of ZS) { K(x + 1.35, .27, z, .78, .27, .95, STAHL, 0, 2); K(x + 1.35, .56, z, .74, .02, .88, DUNKEL, 0, 9); K(x + 2.3, .85, z, .10, .85, .10, GELB, 0, 2); } maschine(x - .6, u); band(x - .6, -14.0, 2.6, .60); });
+    // Querförderer zum Puffer, Umordnungspuffer: ein Ring aus Buchten, abgeschlossen wird der Reihe nach
+    K(0, .30, -17.4, 1.25, .12, 21, DUNKEL, 0, 5, Q4); for (let i = 0; i < 74; i++) Z(-20.3 + i * .556, .49, -17.4, .12, 1.15, ZINK, 0, 0, Q4, 0, .8);
+    for (let i = 0; i < NB; i++) { const x = bx(i); K(x, .24, ZB, .72, .24, 1.35, STAHL, 0, 2); for (const s of [-1, 1]) K(x + s * .74, .75, ZB, .06, .75, 1.3, ZINK, 0, 0, 0, 0, 0, .8); K(x, 1.62, ZB - 1.3, .72, .16, .12, DUNKEL); }
+    K(0, .30, -24.6, .85, .12, 21.5, DUNKEL, 0, 5, Q4); for (let i = 0; i < 76; i++) Z(-20.8 + i * .556, .49, -24.6, .12, .78, ZINK, 0, 0, Q4, 0, .8); R.mx.forEach(x => band(x, -28.2, 2.6, .60));
+    // Hochregal: Ständer, Fachböden; davor die Fahrschienen
+    const b2 = hoch ? 12 : 27, h = R.h + R.y0 + .9; for (let i = 0; i <= 18; i++) for (const z of [ZR - .1, ZR - 1.5]) K(-b2 + i * b2 / 9, h / 2, z, .075, h / 2, .075, [.10, .15, .155], 0, 6); for (let j = -6; j <= R.zeilen; j++) for (const z of [ZR - .08, ZR - 1.4]) K(0, R.y0 + j * R.k - .035, z, b2, .028, .035, [.42, .24, .07]);
+    K(0, h / 2, ZR - 2.6, b2 + .4, h / 2, .08, [.034, .033, .034]); for (const s of [-1, 1]) K(s * (b2 + .5), h / 2, ZR - .9, .35, h / 2 + .3, 1.6, STAHL, 0, 2); K(0, h + .4, ZR - .9, b2 + .9, .42, 1.7, STAHL, 0, 2); K(0, h + .02, ZR + .4, b2, .05, .12, WARM, 2.0, 1);
+    for (const z of [-31.4, -32.9]) K(0, .08, z, b2 + 1, .08, .07, ZINK, 0, 0, 0, 0, 0, .9); K(0, h + .55, -32.1, b2 + 1, .12, .12, ZINK, 0, 0, 0, 0, 0, .8);
+    // Nebensachen: Schaltschränke, Fässer, Paletten
+    for (let i = 0; i < 9; i++) { const z = 30 - i * 6.8; K(-29.6, 1.55, z, .75, 1.55, 1.5, [.20, .24, .22], 0, 2); K(-28.82, 2.2, z, .03, .28, .8, WARM, .8, 1); for (let q = 0; q < 4; q++) K(-28.8, 1.2, z - .9 + q * .6, .03, .07, .07, q % 2 ? [1, .3, .1] : WARM, 1.4, 1); }
+    for (let i = 0; i < 26; i++) Z(28.2 + (i % 2) * 1.25, .62, 34 - Math.floor(i / 2) * 1.25 - (i > 13 ? 14 : 0), .5, .62, wahl([ROT, STAHL, [.55, .33, .07], ZINK]), 0, 0, 0, 0, .2);
+    for (let i = 0; i < 20; i++) { const x = wahl([-21, -22.6, 20.8, 22.4]) + zuf() * .3, z = 28 - zuf() * 50, n = 1 + Math.floor(zuf() * 3); K(x, .09, z, .62, .09, .62, [.30, .20, .11]); for (let j = 0; j < n; j++) K(x + zuf() * .06, .60 + j * .88, z + zuf() * .06, .5, .42, .5, ZINK, 0, 4, zuf() * .1, 0, Math.floor(zuf() * 5), .3); }
+    return { q: new Float32Array(liste), r: new Float32Array(runde) };
+}
+function maschine(x, u) {
+    K(x, .16, ZM, 2.5, .16, 2.9, [.10, .11, .11], 0, 2);
+    if (u < 2) {                                                   // Pressen: vier Säulen, Haupt, Schwungrad
+        for (const s of [-1, 1]) for (const q of [-1, 1]) Z(x + s * 1.35, 2.9, ZM + q * 1.05, .17, 2.6, ZINK, 0, 0, 0, 0, 1); K(x, 5.7, ZM, 1.95, .85, 1.55, STAHL, 0, 2); K(x, 6.75, ZM, 1.25, .28, 1.0, GELB, 0, 2); K(x, .42, ZM, 1.6, .16, 1.35, DUNKEL, 0, 2); Z(x, 7.3, ZM, .42, .5, ZINK, 0, 0, 0, 0, 1); for (const s of [-1, 1]) { Z(x + s * 2.25, 5.7, ZM, 1.05, .16, ROT, 0, 0, 0, Q4, .1); Z(x + s * 2.25, 5.7, ZM, .28, .30, ZINK, 0, 0, 0, Q4, 1); } K(x, 5.75, ZM + 1.58, .9, .32, .04, CREME, 0, 2);
+    } else if (u === 2) {                                          // Multiplizierer: große Trommel mit Gegenlager
+        for (const s of [-1, 1]) K(x + s * 1.75, 1.9, ZM, .28, 1.9, 1.5, STAHL, 0, 2); K(x, 4.35, ZM, 2.05, .55, 1.65, STAHL, 0, 2); K(x, 5.05, ZM, 1.3, .18, 1.2, GELB, 0, 2); for (let i = 0; i < 3; i++) Z(x - 1 + i, 5.9, ZM, .24, .8, KUPFER, 0, 0, 0, 0, 1); for (const s of [-1, 1]) Z(x + s * 2.15, 2.6, ZM, .75, .14, MESSING, 0, 0, 0, Q4, 1);
+    } else if (u === 3) {                                          // Lader: Aufzug zwischen den Türmen des Zwischenspeichers
+        for (const s of [-1, 1]) { Z(x + s * 2.0, 3.3, ZM - .3, 1.05, 3.1, [.30, .36, .35], 0, 0, 0, 0, .5); Z(x + s * 2.0, 6.55, ZM - .3, .85, .18, STAHL); for (let j = 0; j < 5; j++) Z(x + s * 2.0, 1.2 + j * 1.2, ZM - .3, 1.09, .05, ZINK, 0, 0, 0, 0, .9); K(x + s * .82, 3.4, ZM + .95, .07, 3.3, .07, GELB, 0, 2); K(x + s * .82, 3.4, ZM - .95, .07, 3.3, .07, GELB, 0, 2); } K(x, 6.75, ZM, 1.1, .14, 1.15, STAHL, 0, 2);
+    } else { Z(x, .40, ZM, 1.7, .12, ZINK, 0, 0, 0, 0, .9); for (const s of [-1, 1]) K(x + s * 2.0, 2.0, ZM, .16, 2.0, .16, STAHL, 0, 2); K(x, 4.1, ZM, 2.2, .18, .35, STAHL, 0, 2); }      // Sprungwerk: Drehscheibe mit Weichenarm
+}
+
+// ---------------------------------------------------------------- Bewegtes je Bild
+let BQ = null, BR = null;
+function bewegtes(t) {
+    liste = []; runde = []; saat = 9; const sicher = W.alle.filter(b => b.art === 4 && (b.st === 'warte' || b.st === 'rechnet' || b.st === 'band')).reduce((m, b) => Math.min(m, b.n), 1e9), LED = [0, 0, 0, 0, .5];
+    for (const b of W.alle) {
+        const [x, y, z] = b.p; if (b.st === 'ende') continue; if (b.st === 'weg') { const s = Math.max(0, W.t - b.tot), f = -4.6 * s * s, w = s * 1.1; if (s < 1.5) K(x, y + f, z, .5, .40, .5, ZINK, .9 * Math.exp(-s * 1.4), 4, w * .4, w, b.u === undefined ? b.art : b.u, .3, b.s); const g = Math.sin(Math.PI * klemm(s / 1.7, 0, 1)); for (const q of [-1, 1]) { K(x + q * .84, .66, z, .05, .03, .88, [1, .13, .03], 3.4 * g, 1, ...LED); K(x, .66, z + q * .84, .88, .03, .05, [1, .13, .03], 3.4 * g, 1, ...LED); } continue; }
+        if (b.st === 'mast') { K(x, y, z, R.k * .43, R.k * .43, R.k * .43, MESSING, 1.0, 3, 0, 0, 0, .8, b.s); continue; }
+        const spek = b.n > sicher; K(x, y - .13, z, .56, .055, .56, DUNKEL, 0, 0, 0, 0, 0, .3, .5); K(x, y - .14, z, .575, .018, .575, spek ? [1, .30, .06] : [1, .82, .58], 1.1, 1, ...LED);
+        if (b.roh) { K(x, y + .34, z, .46, .40, .46, ZINK, 0, 4, 0, 0, b.u === undefined ? b.art : b.u, .35, b.s); if (b.st === 'warte') b.q.concat([-1, -1]).slice(0, 2).forEach((d, i) => { const ok = d < 0 || W.fertig.has(d) || d < W.kopf; K(x + 1.0, 1.78, z + (i - .5) * .30, .09, .10, .10, ok ? [1, .72, .34] : [.5, .07, .03], ok ? 3.2 : .5, 1, ...LED); }); }
+        else K(x, y + .20, z, .30, .30, .30, MESSING, .30 + 1.5 * Math.exp(-(W.t - b.heiss) * .28), 3, 0, 0, 0, .8, b.s);
+        // Pufferlampe: belegt schwach, fertig hell, nächster Abschluss weiß
+        if (b.bucht !== undefined && b.st !== 'raus') { const f = b.st === 'bucht' && !b.weg; K(bx(b.bucht), 1.62, ZB - 1.17, .55, .07, .03, b.n === W.kopf ? [1, .86, .66] : [1, .50, .14], b.n === W.kopf ? 3.2 : f ? 2.2 : .55, 1, ...LED); }
+    }
+    for (let u = 0; u < 5; u++) {
+        const x = XS[u] - .6, h = W.hin[u], b = W.werk[u];
+        if (u < 2) { const s = W.t % .42 / .42, p = h * (s < .35 ? ruck(s / .35) : 1 - ruck((s - .35) / .65)); K(x, 3.9 - 1.6 * p, ZM, 1.28, .42, 1.0, STAHL, 0, 2, 0, 0, 0, .5, .3); K(x, 3.35 - 1.6 * p, ZM, .78, .16, .78, ZINK, 0, 0, 0, 0, 0, 1, .4); Z(x, 4.75 - .9 * p, ZM, .30, .95, ZINK, 0, 0, 0, 0, 1); K(x, 1.0, ZM + 1.4, .5, .05, .02, WARM, 3 * h, 1, ...LED); }
+        else if (u === 2) { W.dreh = (W.dreh || 10); for (let i = 0; i < 4; i++) K(x, 2.55, ZM, 1.35, .78, .16, i % 2 ? KUPFER : ZINK, 0, 0, 0, 0, 0, 1, W.dreh + i * .785); Z(x, 2.55, ZM, .52, 1.42, ZINK, 0, 0, 0, Q4, 1); K(x, 4.35, ZM + 1.67, .9 * h + .02, .08, .03, WARM, 3, 1, ...LED); }
+        else if (u === 3) { const an = b && da(b), s = an ? klemm((W.t - b.start - TAKT) / (b.dauer * TAKT), 0, 1) : 0, y = an ? 4.3 * Math.sin(Math.PI * s) : 0; if (an) b.p[1] = .75 + y; K(x, .52 + y, ZM, .75, .06, .85, GELB, 0, 2, 0, 0, 0, 0, .3); for (let j = 0; j < 4; j++) for (const s2 of [-1, 1]) K(x + s2 * 1.55, 1.8 + j * 1.2, ZM + .62, .10, .22, .06, WARM, an && Math.abs(1.8 + j * 1.2 - y - .9) < .8 ? 3.4 : .35, 1, s2 * -.75, 0, 0, 0, .5); }
+        else { const e = W.t - W.fehler, w = Math.sin(t * .7) * .3 + (e < 2 ? Math.sin(e * 7) * Math.exp(-e * 2) * 1.4 : 0), f = weich(2.2, 0, e); K(x, 3.3, ZM, .12, .75, .12, ZINK, 0, 0, 0, 0, 0, 1, .4); K(x + Math.sin(w) * .9, 2.65, ZM + Math.cos(w) * .9, .10, .10, 1.1, GELB, 0, 2, w, 0, 0, 0, .3); for (const s of [-1, 1]) K(x + s * 1.3, 4.45, ZM, .28, .18, .20, f > .02 && s > 0 ? [1, .12, .03] : [1, .72, .4], f > .02 ? (s > 0 ? 4.5 * f : .3) : 1.2, 1, ...LED); }
+    }
+    // Erzeugnisse im Regal, frisch eingelagerte glühen nach
+    const k = R.k; for (const Q of R.zellen) for (const c of Q) { const a = W.t - c.t, r = c.raus; if (r > 0 && r < .55) K(c.x, c.y, ZR - .72 - r * 2.2, k * .43, k * .43, k * .43, MESSING, .22, 3, 0, 0, 0, .8, c.s); else K(c.x, c.y, ZR - .72, k * .43, k * .43, k * .43, MESSING, .30 + .16 * c.s + 1.5 * Math.exp(-a * .16), 3, 0, 0, 0, .8, c.s); }
+    const hm = R.h + R.y0 + 1.0; for (const m of W.mast) { const u = m.y - R.k * .43; for (const s of [-1, 1]) K(m.x + s * .62, hm / 2 + .1, -32.1, .10, hm / 2, .13, GELB, 0, 2, 0, 0, 0, 0, .3); K(m.x, .30, -32.1, 1.05, .20, 1.0, GELB, 0, 2, 0, 0, 0, 0, .3); K(m.x, u - .10, -32.1, .58, .07, .62, DUNKEL, 0, 0, 0, 0, 0, 0, .4); K(m.x, u - .04, -32.1 - Math.max(0, m.z) * .95, .10, .04, .75, ZINK, 0, 0, 0, 0, 0, 1, .4); K(m.x, u - .10, -31.44, .5, .03, .02, WARM, 2.6, 1, ...LED); }
+    // Zwei Hallenkrane fahren unter dem Dach
+    for (const [i, z0, a, v] of [[0, 0, 11, .10], [1, -17, 8, .13]]) { const z = z0 + a * Math.sin(t * v + i * 2), y = HALLE - 4.4, x = 13 * Math.sin(t * v * 1.7 + i); for (const s of [-1, 1]) K(0, y, z + s * .8, 22, .42, .16, GELB, 0, 2, 0, 0, 0, 0, .3); K(x, y + .55, z, 1.0, .30, 1.1, STAHL, 0, 2, 0, 0, 0, 0, .3); const l = 3.2 + 1.1 * Math.sin(t * v * 1.3 + i * 3); for (const s of [-1, 1]) Z(x + s * .22, y - l / 2, z, .025, l / 2, DUNKEL); K(x, y - l - .25, z, .42, .26, .30, ROT, 0, 2, 0, 0, 0, 0, .3); }
+    BQ = new Float32Array(liste); BR = new Float32Array(runde);
+}
+
+// ---------------------------------------------------------------- Kamera: ein Kran gleitet durch die Halle, das Regal bleibt im Blick
+const LANG = 68, KEYS = [[0, 0, 13.8, 37, 0, 7.4, -34], [8, -4, 12.6, 30, -.5, 7.2, -34], [18, -10.5, 7.6, 16, 0, 7.0, -30], [27, -8.8, 4.7, 10, .5, 7.6, -30], [35, -3.3, 5.6, 8, .6, 8.6, -34], [44, 3.5, 9.0, 8, 0, 9.2, -34], [53, 7.5, 11.6, 14, -.5, 8.4, -34], [61, 5, 14, 28, 0, 7.4, -34]];
+function kamWeg(t) {
+    const n = KEYS.length, g = k => { const m = Math.floor(k / n), e = KEYS[((k % n) + n) % n]; return [e[0] + m * LANG, ...e.slice(1)]; }; let i = n - 1; while (i > 0 && KEYS[i][0] > t) i--; const a = g(i - 1), b = g(i), c = g(i + 1), d = g(i + 2), h = c[0] - b[0], s = (t - b[0]) / h, s2 = s * s, s3 = s2 * s, o = [];
+    for (let k = 1; k < 7; k++) { const m0 = (c[k] - a[k]) / (c[0] - a[0]) * h, m1 = (d[k] - b[k]) / (d[0] - b[0]) * h; o.push((2 * s3 - 3 * s2 + 1) * b[k] + (s3 - 2 * s2 + s) * m0 + (3 * s2 - 2 * s3) * c[k] + (s3 - s2) * m1); }
+    if (hoch) { o[0] *= .55; o[1] += 1.5; o[2] = o[2] * .56 + 3; o[4] += 4.6; } return o;
+}
+const kam = { p: [0, 12, 30], gi: 0, ne: 0, g: 0, n: 0, weg: [0, 0, 0], frei: 99, M: null, r: 0, u: 0, f: [0, 0, -1], tx: .7, ty: .44 }; let sicht = { b: 1, h: 1 }, uhr = 0;
+function kamera(t) {
+    const o = kamWeg(t), f = sicht.b / sicht.h; kam.p = [klemm(o[0] + kam.weg[0], -24, 24), klemm(o[1] + kam.weg[1], 2.2, LY - 1.5), klemm(o[2] + kam.weg[2], -27, 42)]; kam.tx = hoch ? klemm(.33 * f / .46, .33, .47) : klemm(.45 * f, .60, .78); kam.ty = kam.tx / f; if (kam.ty > .76) { kam.ty = .76; kam.tx = .76 * f; }
+    const gx = o[3] - o[0], gy = o[4] - o[1], gz = o[5] - o[2], gi = Math.atan2(gx, -gz) + kam.g, ne = klemm(Math.atan2(gy, Math.hypot(gx, gz)) + kam.n, -1.4, 1.3), cg = Math.cos(gi), sg = Math.sin(gi), cn = Math.cos(ne), sn = Math.sin(ne); kam.f = [sg * cn, sn, -cg * cn]; kam.r = [cg, 0, sg]; kam.u = [-sg * sn, cn, cg * sn];
+    const { r, u, p } = kam, F = kam.f, d = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], X = 1 / kam.tx, Y = 1 / kam.ty, n = .25, w = 260, a = (w + n) / (w - n), e = 2 * w * n / (w - n);
+    kam.M = new Float32Array([r[0] * X, u[0] * Y, F[0] * a, F[0], r[1] * X, u[1] * Y, F[1] * a, F[1], r[2] * X, u[2] * Y, F[2] * a, F[2], -d(r, p) * X, -d(u, p) * Y, -d(F, p) * a - e, -d(F, p)]);
+}
+// Sonne: tief von links, leicht aus der Tiefe der Halle
+const SON = (() => { const v = [-.74, .53, -.41], l = Math.hypot(...v); return v.map(q => q / l); })();
+function sonnenbild() { const f = SON.map(v => -v), l = Math.hypot(f[0], f[2]), r = [-f[2] / l, 0, f[0] / l], u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]], m = [0, 9, 0], d = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], B = 50, H = 30, T = 62; return new Float32Array([r[0] / B, u[0] / H, f[0] / T, 0, r[1] / B, u[1] / H, f[1] / T, 0, r[2] / B, u[2] / H, f[2] / T, 0, -d(r, m) / B, -d(u, m) / H, -d(f, m) / T, 1]); }
+
+// ---------------------------------------------------------------- Grafik
+let gl = null, par = null, P = {}, P0 = null, G = {}, Zi = {}, HDR = true, bereit = false, verloren = false, erst = 0; const SG = 2048;
+const KOPF = '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;precision highp sampler2DShadow;\n', VOLL = 'void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.;gl_Position=vec4(p,.9999,1.);}';
+const RAU = `float h1(vec2 p){p=fract(p*vec2(.12334,.45621)+.317);p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=p-i;f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1.,0.)),f.x),mix(h1(i+vec2(0.,1.)),h1(i+vec2(1.,1.)),f.x),f.y);}
+`;
+const LICHT = `uniform vec3 uP,uSon;uniform mat4 uSM;uniform sampler2DShadow uSch;uniform sampler2D uReg;uniform vec4 uRe;uniform float uLY,uPuls;const vec3 WARM=vec3(1.,.60,.27),SONNE=vec3(1.,.70,.42);
+float schatten(vec3 w){vec3 q=(uSM*vec4(w,1.)).xyz*.5+.5;float o=.75/2048.,z=q.z-.0014;float s=(texture(uSch,vec3(q.x-o,q.y-o,z))+texture(uSch,vec3(q.x+o,q.y-o,z))+texture(uSch,vec3(q.x-o,q.y+o,z))+texture(uSch,vec3(q.x+o,q.y+o,z)))*.25;return s*step(0.,q.x)*step(q.x,1.)*step(0.,q.y)*step(q.y,1.);}
+vec3 umgebung(vec3 w,vec3 r,float ra){                                              // was ein Metall spiegelt: Dach, Lampen, Fenster, Regal
+    vec3 c=mix(vec3(.030,.024,.020),vec3(.060,.058,.055),smoothstep(-.4,.7,r.y));
+    if(r.y>.04){vec2 q=w.xz+r.xz*(uLY-w.y)/r.y;vec2 g=(fract(q/vec2(10.7,12.)+.5)-.5)*vec2(10.7,12.);float R=.8+ra*3.2;c+=WARM*5.*smoothstep(R*1.4,R*.5,length(g))*(.64/(.64+ra*ra*9.))*step(abs(q.x),27.)*step(abs(q.y),42.);}
+    if(r.x<-.03){float t=(-32.-w.x)/r.x;vec2 q=vec2(w.y+r.y*t,w.z+r.z*t);float s=.3+ra*2.5;float f=smoothstep(6.8-s,6.8+s,q.x)*smoothstep(19.4+s,19.4-s,q.x);float k=abs(fract((q.y-40.)/8.+.5)-.5)*8.;c+=SONNE*1.7*f*smoothstep(2.9+s,2.9-s,k);}
+    if(r.z<-.03){float t=(-34.-w.z)/r.z;if(t>0.){vec2 q=w.xy+r.xy*t;vec2 u=vec2(q.x/uRe.x+.5,(q.y-uRe.z)/uRe.y);float in1=smoothstep(-.05,.18,u.x)*smoothstep(1.05,.82,u.x)*smoothstep(-.05,.25,u.y)*smoothstep(1.05,.75,u.y);c+=vec3(1.,.52,.17)*.75*textureLod(uReg,u,1.+ra*6.).r*in1;}}return c;}
+vec3 licht(vec3 w,vec3 n,vec3 al,float me,float ra,float ao){
+    vec3 v=normalize(uP-w),r=reflect(-v,n);float co=max(dot(n,v),0.),fr=pow(1.-co,5.);vec3 F=mix(vec3(.04),al,me);F+=(1.-F)*fr*(1.-ra*.8);vec3 d=al*(1.-me);
+    vec3 c=(d+al*me*.25)*mix(vec3(.036,.030,.027),vec3(.060,.056,.052),n.y*.5+.5)*ao*1.5;
+    vec2 g=(fract(w.xz/vec2(10.7,12.)+.5)-.5)*vec2(10.7,12.);vec3 l=vec3(-g.x,uLY-w.y,-g.y);float d2=dot(l,l);l/=sqrt(d2);c+=(d+al*me*.3)*WARM*26.*(max(dot(n,l),0.)*.85+.15)/(24.+d2)*ao*.62;
+    float s=max(dot(n,uSon),0.);if(s>0.)s*=schatten(w+n*mix(.24,.07,s))*smoothstep(0.,.14,s);c+=(d+al*me*.35)*SONNE*4.6*s;vec3 h=normalize(v+uSon);c+=F*SONNE*s*pow(max(dot(n,h),0.),mix(160.,12.,ra))*mix(9.,.6,ra);
+    vec3 q=vec3(clamp(w.x,-uRe.x*.5,uRe.x*.5),clamp(w.y,uRe.z,uRe.z+uRe.y),-33.4)-w;float e2=dot(q,q);c+=d*vec3(1.,.50,.16)*2.6*max(dot(n,q/sqrt(e2+.01))*.8+.2,0.)/(5.+e2)*smoothstep(-34.6,-32.4,w.z);
+    return c+umgebung(w,r,ra)*F*ao;}
+vec4 aus4(vec3 c,vec3 w){float d=length(w-uP);return vec4(mix(vec3(.105,.074,.050),min(c,vec3(6.)),exp(-d*.0072)),d/200.);}
+`;
+const VS_TEIL = `layout(location=0)in vec4 a0;layout(location=1)in vec4 a1;layout(location=2)in vec4 a2;layout(location=3)in vec4 a3;uniform mat4 uM;uniform vec3 uP;uniform int uForm;uniform float uSchatten;
+out vec3 vL,vW,vN;flat out vec3 vH;flat out vec4 vC,vT,vR;
+void main(){
+    vec3 p=a0.xyz,h=vec3(a0.w,a1.xy),l=vec3(0.),n=vec3(0.);int i=gl_VertexID;
+    if(uForm==0){int id=i%6,s=i/6;if(id==3)id=2;else if(id==4)id=1;else if(id==5)id=3;vec2 q=vec2(id&1,id>>1)*2.-1.;float g=s<3?1.:-1.;int ax=s%3;if(ax==0){l=vec3(g,q);n=vec3(g,0.,0.);}else if(ax==1){l=vec3(q.x,g,q.y);n=vec3(0.,g,0.);}else{l=vec3(q,g);n=vec3(0.,0.,g);}}
+    else{int k=i%12,s=i/12;float a=float(s)/18.*6.2831853,b=float(s+1)/18.*6.2831853;if(k<6){int id=k;if(id==3)id=2;else if(id==4)id=1;else if(id==5)id=3;float w=(id&1)==1?b:a;n=vec3(cos(w),0.,sin(w));l=vec3(n.x,float(id>>1)*2.-1.,n.z);}else{float g=k<9?1.:-1.;int id=k%3;float w=id==1?a:b;l=vec3(cos(w),g,sin(w));if(id==0)l=vec3(0.,g,0.);n=vec3(0.,g,0.);}}
+    vec4 r=vec4(cos(a2.w),sin(a2.w),cos(a3.x),sin(a3.x));vec3 o=l*h;
+    if(uForm==0){if(a3.z>1.5){float c=cos(a3.z),s=sin(a3.z);o=vec3(o.x,o.y*c-o.z*s,o.y*s+o.z*c);n=vec3(n.x,n.y*c-n.z*s,n.y*s+n.z*c);}o=vec3(o.x*r.z-o.y*r.w,o.x*r.w+o.y*r.z,o.z);n=vec3(n.x*r.z-n.y*r.w,n.x*r.w+n.y*r.z,n.z);o=vec3(o.x*r.x+o.z*r.y,o.y,-o.x*r.y+o.z*r.x);n=vec3(n.x*r.x+n.z*r.y,n.y,-n.x*r.y+n.z*r.x);}
+    else{o=vec3(o.x*r.z-o.y*r.w,o.x*r.w+o.y*r.z,o.z);n=vec3(n.x*r.z-n.y*r.w,n.x*r.w+n.y*r.z,n.z);o=vec3(o.x,o.y*r.x-o.z*r.y,o.y*r.y+o.z*r.x);n=vec3(n.x,n.y*r.x-n.z*r.y,n.y*r.y+n.z*r.x);}
+    vec3 w=p+o;vL=l*h;vH=h;vN=n;vW=w;vC=vec4(a1.zw,a2.xy);vT=vec4(a2.z,a3.yzw);vR=r;gl_Position=uM*vec4(w,1.);
+    if(uSchatten>.5){if(a2.z>6.5&&a2.z<7.5)gl_Position=vec4(2.,2.,2.,1.);}else if(uForm==0&&dot(n,uP-w)<0.)gl_Position=vec4(2.,2.,2.,1.);}`;
+const FS_NICHTS = `void main(){}`;
+const FS_TEIL = RAU + LICHT + `in vec3 vL,vW,vN;flat in vec3 vH;flat in vec4 vC,vT,vR;uniform float uT;uniform int uForm;out vec4 aus;
+vec3 farbe(float s){vec3 c=vec3(.90,.47,.10);if(s>1.5)c=vec3(.80,.72,.55);if(s>2.5)c=vec3(.08,.42,.45);if(s>3.5)c=vec3(.82,.12,.035);return c;}
+void main(){
+    int A=int(vT.x+.5);vec3 n=normalize(vN),al=vC.rgb,em=vec3(0.),e=vH-abs(vL);float me=vT.w,ra=mix(.62,.30,me),px=length(fwidth(vL))+1e-5,ao=.45+.55*smoothstep(0.,1.6,vW.y+max(n.y,0.)*1.6);
+    vec3 a=vec3(0.);float kante=0.;
+    if(uForm==0){vec3 f=step(e,vec3(1e-3));a=vec3(f.x,(1.-f.x)*f.y,(1.-f.x)*(1.-f.y)*f.z);vec3 t=1.-a;float mi=min(min(vH.x,vH.y),vH.z),b=clamp(mi*.5,.006,.09);vec3 k=t*smoothstep(b,0.,e)*sign(vL)*clamp(b*1.6/px,0.,1.);k=vec3(k.x*vR.z-k.y*vR.w,k.x*vR.w+k.y*vR.z,k.z);k=vec3(k.x*vR.x+k.z*vR.y,k.y,-k.x*vR.y+k.z*vR.x);n=normalize(n+k*.85);
+        vec3 z=e+a*9.;kante=smoothstep(b*2.2,0.,min(min(z.x,z.y),z.z))*clamp(b*2./px,0.,1.);}
+    if(A==1){aus=aus4(al*vC.a+al*.04,vW);}
+    else if(A==7||A==8){vec3 c=al*vC.a;if(A==7)c*=.75+.35*vn(vW.yz*.35);aus=aus4(c,vW);}
+    else{
+    if(A==2){float m=vn(vW.xz*1.1+vW.y*1.7)*.5+vn(vec2(vW.x+vW.z,vW.y)*5.3)*.3+vn(vec2(vW.x-vW.z,vW.y*.35)*17.)*.2;al*=.72+.5*m;float ab=smoothstep(.45,.75,m)*kante;al=mix(al,vec3(.42,.40,.37),ab*.75);me=mix(me,.9,ab);ra=mix(.55,.42,m);}
+    else if(A==3){float g=vC.a;float m=.5+.5*sin((a.y>.5?vL.x:vL.y)*170.+vT.z*40.)*clamp(1.-px*60.,0.,1.);al*=.82+.25*m;float r=min(min(e.x+a.x*9.,e.y+a.y*9.),e.z+a.z*9.)/vH.x;float in1=smoothstep(.22,.30,r);al*=mix(1.12,.80,in1);em=mix(vec3(1.,.40,.085),vec3(1.,.62,.27),clamp(g-.7,0.,1.))*g*(.55+.60*in1);al*=.62;ra=.30;}
+    else if(A==4){float s=vL.x*a.z+vL.z*a.x+vL.x*a.y;float w=clamp(1.2-px*14.,0.,1.);float rip=smoothstep(-.3,.3,sin(s*44.));if(a.y<.5)al*=mix(1.,.62+.50*rip,w*step(.07,min(e.y,min(e.x+a.x*9.,e.z+a.z*9.))));float st=smoothstep(.10+px,.10,abs(a.y>.5?vL.z:vL.y));al=mix(al,farbe(vT.y),st);al=mix(al,farbe(vT.y),a.y*smoothstep(.27+px,.27,max(abs(vL.x),abs(vL.z))));al*=.85+.25*vn(vW.xy*3.+vT.z*30.);al=mix(al,vec3(.6),kante*.5);me=.25*(1.-st);em=vec3(1.,.10,.02)*vC.a;}
+    else if(A==5){if(a.y>.5){float w=clamp(1.2-px*5.,0.,1.);al*=1.+.7*w*(smoothstep(.40,.5,abs(fract(vL.z*1.8)-.5))-.3);}}
+    else if(A==6){vec2 q=vec2(a.x>.5?vL.z:vL.x,vW.y);float w=clamp(1.2-px*9.,0.,1.);float o=smoothstep(.030+px,.030,length(vec2(q.x,(fract(q.y*2.2)-.5)/2.2)));al*=1.-.75*o*w*(1.-a.y);al=mix(al,vec3(.45,.40,.33),kante*.5);}
+    else if(A==9){vec2 q=fract(vW.xz*2.6+vec2(0.,floor(vW.x*2.6)*.5))-.5;float w=clamp(1.2-px*4.,0.,1.);al*=1.-.55*w*smoothstep(.30,.16,length(q));}
+    vec3 c=licht(vW,n,al,me,ra,ao)+em;float dp=uP.z-vW.z-uPuls;c+=(al*.6+.03)*vec3(1.,.60,.26)*exp(-dp*dp*.05)*step(.1,uPuls)*1.4;aus=aus4(c,vW);}
+}`;
+const VS_B = `uniform mat4 uM;out vec3 vW;void main(){vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;vW=vec3(q.x*33.,0.,q.y*46.);gl_Position=uM*vec4(vW,1.);}`;
+const FS_B = RAU + LICHT + `in vec3 vW;out vec4 aus;
+float band(float x,float m,float b,float p){return smoothstep(b+p,b,abs(x-m));}
+void main(){vec2 q=vW.xz;float px=length(fwidth(q))+1e-4;float m=vn(q*.32)*.5+vn(q*1.7)*.3+vn(q*7.)*.2;vec3 al=vec3(.150,.136,.118)*(.62+.72*m);vec2 g=abs(fract(q/7.)-.5)*7.;float f=smoothstep(3.47-px,3.5,max(g.x,g.y));al*=1.-.55*f;
+    float gelb=max(band(abs(q.x),19.2,.09,px)*step(abs(q.y-5.),30.),max(band(abs(q.x),23.6,.09,px)*step(abs(q.y),40.),band(q.y,-28.9,.08,px)*step(abs(q.x),28.)));vec2 z=q-vec2(0.,-31.);float str=step(abs(z.y),1.7)*step(abs(q.x),28.)*smoothstep(.47-px*2.,.5,abs(fract((q.x+q.y)*.55)-.5));float ab=.45+.55*smoothstep(.25,.6,vn(q*2.3));al=mix(al,vec3(.62,.36,.06),max(gelb,str*.55)*ab);
+    float oel=smoothstep(.45,.95,vn(q*.55+4.));al*=1.-.40*oel;float ra=mix(.36,.16,smoothstep(.30,.80,m)*.6+oel*.3);vec3 n=normalize(vec3((vn(q*2.1)-.5)*.035,1.,(vn(q*2.1+9.)-.5)*.035));
+    vec3 c=licht(vW,n,al,0.,ra,1.);vec3 v=normalize(uP-vW),r=reflect(-v,n);float F=.05+.6*pow(1.-max(v.y,0.),4.);c+=umgebung(vW,r,ra*.7)*F*1.1;float dp=uP.z-vW.z-uPuls;c+=al*vec3(1.,.60,.26)*exp(-dp*dp*.05)*step(.1,uPuls)*2.;aus=aus4(c,vW);}`;
+// Lichtbahnen: Weg des Sehstrahls durch die Sonne, mit dem Schattenbild gemessen
+const FS_V = RAU + `uniform sampler2D uS;uniform sampler2DShadow uSch;uniform mat4 uSM;uniform vec3 uP,uX,uY,uZ,uSon;uniform vec2 uB;uniform float uT;out vec4 aus;void main(){vec2 u=gl_FragCoord.xy/uB,q=u*2.-1.;vec3 d=normalize(uZ+uX*q.x+uY*q.y);float t=min(textureLod(uS,u,0.).a*200.,96.),j=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));float s=0.;for(int i=0;i<20;i++){vec3 w=uP+d*t*(float(i)+j)/20.;vec3 k=(uSM*vec4(w,1.)).xyz*.5+.5;float h=.55+.75*vn(vec2(w.x*.13+uT*.05,w.y*.16+w.z*.10-uT*.03));s+=textureLod(uSch,vec3(k.xy,k.z-.001),0.)*h;}
+    float c=dot(d,uSon),ph=.30+1.1*pow(max(c*.5+.5,0.),5.);aus=vec4(vec3(1.,.66,.36)*s/20.*t*.0092*ph,1.);}`;
+const VS_S = `layout(location=0)in vec4 a0;layout(location=1)in vec4 a1;uniform mat4 uM;uniform vec2 uB;uniform float uPx;out vec2 vQ;flat out vec2 vA;flat out vec3 vC;void main(){vec4 a=uM*vec4(a0.xyz,1.),b=uM*vec4(a0.xyz-a1.xyz,1.);gl_Position=vec4(3.,3.,3.,1.);vQ=vec2(0.);vA=vec2(1.);vC=vec3(0.);if(a.w>.3&&b.w>.3){vec2 A=(a.xy/a.w*.5+.5)*uB,B=(b.xy/b.w*.5+.5)*uB,d=A-B;float l=length(d);vec2 t=vec2(1.,0.);if(l>.02)t=d/l;l=min(l,.2*uB.y);float s=a0.w*uPx/a.w,r=max(s,.7),R=r*2.2+1.;vC=mix(vec3(1.,.30,.05),vec3(1.,.72,.36),a1.w)*a1.w*7.*min(1.,s/r);vec2 u=vec2(gl_VertexID&1,gl_VertexID>>1),o=vec2(u.x>.5?R:-R-l,(u.y*2.-1.)*R);vQ=o;vA=vec2(r,l);gl_Position=vec4((A+t*o.x+vec2(-t.y,t.x)*o.y)/uB*2.-1.,a.z/a.w,1.);}}`;
+const FS_S = `in vec2 vQ;flat in vec2 vA;flat in vec3 vC;out vec4 aus;void main(){float x=vQ.x>0.?vQ.x:min(0.,vQ.x+vA.y),d=length(vec2(x,vQ.y))/vA.x;aus=vec4(vC*exp(-d*d*1.4),0.);}`;
+const FS_AB = `uniform sampler2D uS;uniform vec2 uB;out vec4 aus;void main(){vec2 u=gl_FragCoord.xy/uB,p=.5/uB;aus=vec4(min((texture(uS,u+vec2(-p.x,-p.y))+texture(uS,u+vec2(p.x,-p.y))+texture(uS,u+vec2(-p.x,p.y))+texture(uS,u+p)).rgb*.25,vec3(40.)),1.);}`;
+const FS_AUF = `uniform sampler2D uS;uniform vec2 uB;uniform float uK;out vec4 aus;void main(){vec2 u=gl_FragCoord.xy/uB,p=1./uB;vec4 c=texture(uS,u)*.25;c+=(texture(uS,u+vec2(p.x*1.4,0.))+texture(uS,u-vec2(p.x*1.4,0.))+texture(uS,u+vec2(0.,p.y*1.4))+texture(uS,u-vec2(0.,p.y*1.4)))*.125;c+=(texture(uS,u+p)+texture(uS,u-p)+texture(uS,u+vec2(p.x,-p.y))+texture(uS,u+vec2(-p.x,p.y)))*.0625;aus=c*uK;}`;
+const FS_E = RAU + `uniform sampler2D uS,uG,uV;uniform vec2 uB;uniform float uT;out vec4 aus;void main(){vec2 u=gl_FragCoord.xy/uB;vec3 c=textureLod(uS,u,0.).rgb;vec2 p=2./vec2(textureSize(uV,0));vec3 v=vec3(0.);for(int i=0;i<9;i++)v+=textureLod(uV,u+vec2(float(i%3)-1.,float(i/3)-1.)*p,0.).rgb;c+=v/9.+textureLod(uG,u,0.).rgb*.075;
+    vec2 k=(u-.5)*vec2(min(uB.x/uB.y,1.4),1.);c*=(1.-.62*dot(k,k))*1.32;c=c*(2.51*c+.03)/(c*(2.43*c+.59)+.14);c=pow(clamp(c,0.,1.),vec3(1./2.2));c=mix(c,c*c*(3.-2.*c),.34);c=mix(c,c*vec3(.90,.99,1.04),.55*(1.-smoothstep(0.,.35,dot(c,vec3(.33)))));float n=h1(gl_FragCoord.xy+fract(uT)*61.)+h1(gl_FragCoord.xy*1.3+17.+fract(uT*.7)*37.)-1.;c+=n*(.012*(1.-c)+1./255.);aus=vec4(c,1.);}`;
+const FS_0 = `uniform sampler2D uS;uniform vec2 uB,uF;out vec4 aus;void main(){vec2 u=((gl_FragCoord.xy/uB)*2.-1.)*uF*.5+.5;float m=texture(uS,u).r*step(0.,u.x)*step(u.x,1.)*step(0.,u.y)*step(u.y,1.);float y=gl_FragCoord.y/uB.y;aus=vec4(mix(mix(vec3(.10,.08,.06),vec3(.30,.22,.15),smoothstep(0.,.8,y)),vec3(1.,.77,.45),smoothstep(.35,.65,m)),1.);}`;
+
+function programm(vs, fs) { const p = gl.createProgram(); for (const [t, q] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const s = gl.createShader(t); gl.shaderSource(s, KOPF + q); gl.compileShader(s); gl.attachShader(p, s); } gl.linkProgram(p); return { p, u: null }; }
+const steht = q => !par || gl.getProgramParameter(q.p, par.COMPLETION_STATUS_KHR);
+function pruef(q) { if (q.u) return; if (!gl.getProgramParameter(q.p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(q.p) + ' ' + gl.getAttachedShaders(q.p).map(s => gl.getShaderInfoLog(s)).join(' ')); q.u = {}; const n = gl.getProgramParameter(q.p, gl.ACTIVE_UNIFORMS) || 0; for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(q.p, i).name; q.u[a] = gl.getUniformLocation(q.p, a); } }
+const setz = (u, w) => { for (const k in w) { const o = u[k], v = w[k]; if (!o) continue; if (typeof v === 'number') { if (k === 'uForm') gl.uniform1i(o, v); else gl.uniform1f(o, v); } else if (v.length === 2) gl.uniform2fv(o, v); else if (v.length === 3) gl.uniform3fv(o, v); else if (v.length === 4) gl.uniform4fv(o, v); else gl.uniformMatrix4fv(o, false, v); } };
+const nimm = (q, w) => { pruef(q); gl.useProgram(q.p); setz(q.u, w); return q.u; }, binde = (u, name, t, n) => { if (!u[name]) return; gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(u[name], n); };
+function zielbild(b, h) { b = Math.max(2, Math.round(b)); h = Math.max(2, Math.round(h)); const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); if (HDR) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, b, h, 0, gl.RGBA, gl.HALF_FLOAT, null); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, b, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); for (const f of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, f, gl.LINEAR); for (const f of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, f, gl.CLAMP_TO_EDGE); const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f, b, h }; }
+function ziele() {
+    for (const k in Zi) { const z = Zi[k]; if (z.t) gl.deleteTexture(z.t); if (z.r) z.r.forEach(r => gl.deleteRenderbuffer(r)); gl.deleteFramebuffer(z.f); } const b = el.width, h = el.height, art = HDR ? gl.RGBA16F : gl.RGBA8; Zi = { bild: zielbild(b, h), bahn: zielbild(b / 3, h / 3) }; for (let i = 0; i < 6; i++) Zi['g' + i] = zielbild(b / (2 << i), h / (2 << i));
+    const f = gl.createFramebuffer(), r = [gl.createRenderbuffer(), gl.createRenderbuffer()]; gl.bindFramebuffer(gl.FRAMEBUFFER, f); const ms = gl.getInternalformatParameter(gl.RENDERBUFFER, art, gl.SAMPLES), n = Math.min(4, ms && ms.length ? ms[0] : 0);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, r[0]); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, art, b, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, r[0]); gl.bindRenderbuffer(gl.RENDERBUFFER, r[1]); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, gl.DEPTH_COMPONENT24, b, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, r[1]); Zi.ms = { f, r, b, h };
+}
+const lage = (daten, st, felder, art) => { const v = gl.createVertexArray(), b = gl.createBuffer(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, daten, art || gl.STATIC_DRAW); for (let i = 0; i < felder; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, st * 4, i * 16); gl.vertexAttribDivisor(i, 1); } gl.bindVertexArray(null); return { v, b, n: typeof daten === 'number' ? 0 : daten.length / st }; };
+function regalTex() { const c = document.createElement('canvas'); c.width = 512; c.height = Math.round(512 * R.h / R.b); const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, 512, c.height); g.fillStyle = '#fff'; const k = 512 / R.S.b; for (const l of R.S.z) { g.setTransform(k, 0, 0, k, l.x * k, l.y * k); g.fill(new Path2D(l.pfad)); } const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; }
+function aufbau() { HDR = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float')); par = gl.getExtension('KHR_parallel_shader_compile'); bereit = false; Zi = {}; P = {}; P0 = programm(VOLL, FS_0); G = { leer: gl.createVertexArray(), tR: regalTex(), hoch }; }
+function koerper() { for (const k of ['q', 'r']) if (G[k]) { gl.deleteVertexArray(G[k].v); gl.deleteBuffer(G[k].b); } const h = halle(); G.q = lage(h.q, 16, 4); G.r = lage(h.r, 16, 4); if (G.hoch !== hoch) { gl.deleteTexture(G.tR); G.tR = regalTex(); } G.hoch = hoch; }
+const MQ = 2600, MR = 64;
+function aufbau2() {
+    P = { t: programm(VS_TEIL, FS_TEIL), n: programm(VS_TEIL, FS_NICHTS), b: programm(VS_B, FS_B), v: programm(VOLL, FS_V), s: programm(VS_S, FS_S), ab: programm(VOLL, FS_AB), auf: programm(VOLL, FS_AUF), e: programm(VOLL, FS_E) }; koerper(); G.bq = lage(64 * MQ, 16, 4, gl.DYNAMIC_DRAW); G.br = lage(64 * MR, 16, 4, gl.DYNAMIC_DRAW); G.fu = lage(32 * 300, 8, 2, gl.DYNAMIC_DRAW);
+    G.tS = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, G.tS); gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, SG, SG, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null); for (const f of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, f, gl.LINEAR); for (const f of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, f, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+    G.fS = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, G.fS); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, G.tS, 0); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); G.SM = sonnenbild();
+}
+let puls = 0;
+function bild(t) {
+    const b = el.width, h = el.height;
+    if (!bereit) {                                                 // Vorstufe: nur die Schrift, der Rest wird im Hintergrund übersetzt
+        WURZEL.dataset.vorstufe = '1'; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, b, h); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); const k = 1 / .66, u = nimm(P0, { uB: [b, h], uF: [k, k * h / b * R.b / R.h] }); binde(u, 'uS', G.tR, 0); gl.bindVertexArray(G.leer); gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (!P.t) { if (erst++ > 0) aufbau2(); return true; } if (Object.values(P).every(steht)) { bereit = true; ziele(); document.getElementById('ersatz').style.visibility = 'hidden'; } return true;
+    }
+    delete WURZEL.dataset.vorstufe; if (Zi.bild.b !== b || Zi.bild.h !== h) ziele(); if (G.hoch !== hoch) koerper(); bewegtes(t);
+    G.bq.n = Math.min(MQ, BQ.length / 16); G.br.n = Math.min(MR, BR.length / 16); gl.bindBuffer(gl.ARRAY_BUFFER, G.bq.b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, BQ, 0, G.bq.n * 16); gl.bindBuffer(gl.ARRAY_BUFFER, G.br.b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, BR, 0, G.br.n * 16);
+    const U = { uM: kam.M, uP: kam.p, uSon: SON, uSM: G.SM, uRe: [R.b, R.h, R.y0, 0], uLY: LY, uPuls: puls, uT: uhr % 1200, uB: [b, h], uX: kam.r.map(v => v * kam.tx), uY: kam.u.map(v => v * kam.ty), uZ: kam.f, uPx: h / 2 / kam.ty, uSchatten: 0 };
+    const alle = (q, w) => { const u = nimm(q, { ...w, uForm: 0 }); if (q === P.t) { binde(u, 'uSch', G.tS, 0); binde(u, 'uReg', G.tR, 1); } for (const g of [G.bq, G.q]) { gl.bindVertexArray(g.v); gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, g.n); } gl.uniform1i(q.u.uForm, 1); for (const g of [G.br, G.r]) { gl.bindVertexArray(g.v); gl.drawArraysInstanced(gl.TRIANGLES, 0, 216, g.n); } };
+    gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, G.fS); gl.viewport(0, 0, SG, SG); gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2); alle(P.n, { uM: G.SM, uP: kam.p, uSchatten: 1 }); gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, Zi.ms.f); gl.viewport(0, 0, b, h); gl.clearColor(.105, .074, .050, .5); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); alle(P.t, U); let u = nimm(P.b, U); binde(u, 'uSch', G.tS, 0); binde(u, 'uReg', G.tR, 1); gl.bindVertexArray(G.leer); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (W.funken.length) { const F = new Float32Array(W.funken.length * 8); W.funken.forEach((f, i) => F.set([f.p[0], f.p[1], f.p[2], .022, f.v[0] * .022, f.v[1] * .022, f.v[2] * .022, 1 - f.t / f.l], i * 8)); gl.bindBuffer(gl.ARRAY_BUFFER, G.fu.b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, F); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE); gl.depthMask(false); nimm(P.s, U); gl.bindVertexArray(G.fu.v); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, W.funken.length); gl.depthMask(true); gl.disable(gl.BLEND); }
+    gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(G.leer); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, Zi.ms.f); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, Zi.bild.f); gl.blitFramebuffer(0, 0, b, h, 0, 0, b, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    { const z = Zi.bahn; gl.bindFramebuffer(gl.FRAMEBUFFER, z.f); gl.viewport(0, 0, z.b, z.h); u = nimm(P.v, { ...U, uB: [z.b, z.h] }); binde(u, 'uS', Zi.bild.t, 1); binde(u, 'uSch', G.tS, 0); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+    let q = Zi.bild; for (let i = 0; i < 6; i++) { const z = Zi['g' + i]; gl.bindFramebuffer(gl.FRAMEBUFFER, z.f); gl.viewport(0, 0, z.b, z.h); u = nimm(P.ab, { uB: [z.b, z.h] }); binde(u, 'uS', q.t, 0); gl.drawArrays(gl.TRIANGLES, 0, 3); q = z; }
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); for (let i = 4; i >= 0; i--) { const z = Zi['g' + i]; gl.bindFramebuffer(gl.FRAMEBUFFER, z.f); gl.viewport(0, 0, z.b, z.h); u = nimm(P.auf, { uB: [z.b, z.h], uK: .92 }); binde(u, 'uS', Zi['g' + (i + 1)].t, 0); gl.drawArrays(gl.TRIANGLES, 0, 3); } gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, b, h); u = nimm(P.e, { uB: [b, h], uT: uhr % 97 }); binde(u, 'uS', Zi.bild.t, 0); binde(u, 'uG', Zi.g0.t, 1); binde(u, 'uV', Zi.bahn.t, 2); gl.drawArrays(gl.TRIANGLES, 0, 3); return false;
+}
+
+// ---------------------------------------------------------------- Klang: der Takt der Halle, Rollen, Pressen, ein Ton je Abschluss; erst nach der ersten Berührung
+let ton = null;
+function klang() {
+    if (ton || RUHE) return; const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; const a = new AC(), m = a.createGain(); m.gain.value = 0; m.gain.linearRampToValueAtTime(.40, a.currentTime + 3); m.connect(a.destination);
+    const n = a.createBuffer(1, a.sampleRate * 3, a.sampleRate), d = n.getChannelData(0); let l = 0; for (let i = 0; i < d.length; i++) { l = l * .95 + (Math.random() * 2 - 1) * .22; d[i] = l; } const hall = a.createConvolver(), hb = a.createBuffer(2, a.sampleRate * 3.2, a.sampleRate); for (let c = 0; c < 2; c++) { const h = hb.getChannelData(c); for (let i = 0; i < h.length; i++) h[i] = (Math.random() * 2 - 1) * Math.exp(-i / a.sampleRate * 1.9); } hall.buffer = hb; const hg = a.createGain(); hg.gain.value = .30; hall.connect(hg); hg.connect(m);
+    const s = a.createBufferSource(); s.buffer = n; s.loop = true; const f = a.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 210; f.Q.value = .7; const g = a.createGain(); g.gain.value = .07; s.connect(f); f.connect(g); g.connect(m); g.connect(hall); s.start(); const b = a.createGain(); b.gain.value = .010; for (const q of [50, 100, 150.4]) { const o = a.createOscillator(); o.type = 'triangle'; o.frequency.value = q; o.connect(b); o.start(); } b.connect(m); ton = { a, m, hall, n, takt: W.takt, kopf: W.kopf, fehler: W.fehler };
+}
+function schlag(f, g, d, rausch) { const a = ton.a, j = a.currentTime, q = a.createGain(); q.gain.setValueAtTime(g, j); q.gain.exponentialRampToValueAtTime(1e-4, j + d); q.connect(ton.m); q.connect(ton.hall); if (rausch) { const s = a.createBufferSource(), b = a.createBiquadFilter(); s.buffer = ton.n; b.type = 'lowpass'; b.frequency.value = f; s.connect(b); b.connect(q); s.start(j, Math.random() * 2, d); } else { const o = a.createOscillator(); o.frequency.setValueAtTime(f, j); o.connect(q); o.start(); o.stop(j + d); } }
+function toene() {
+    if (!ton) return; if (W.takt !== ton.takt) { ton.takt = W.takt; schlag(62, .10, .28); schlag(520, .10, .12, 1); if (W.hin[0] > .4 || W.hin[1] > .4) schlag(900, .10, .16, 1); }
+    if (W.kopf !== ton.kopf) { const n = W.kopf - ton.kopf; for (let i = 0; i < Math.min(3, n); i++) { const k = [523.3, 587.3, 659.3, 784, 880, 1046.5][(W.kopf + i * 2) % 6]; schlag(k, .016, 1.3); schlag(k * 2.01, .005, .7); } ton.kopf = W.kopf; } if (W.fehler !== ton.fehler) { ton.fehler = W.fehler; schlag(98, .09, .9); schlag(300, .22, .8, 1); }
+}
+
+// ---------------------------------------------------------------- Eingabe
+const finger = new Map(); let tasten = {}, rad = 0, schub = 0, turbo = 0;
+const hochfahren = () => { turbo = 1; puls = .2; if (ton) schlag(196, .06, 1.6); };
+function eingabe() {
+    const ort = e => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    el.addEventListener('pointermove', e => { const [x, y] = ort(e), f = finger.get(e.pointerId); if (!f) { if (e.pointerType === 'mouse') { kam.mx = (x / sicht.b - .5) * .20; kam.my = -(y / sicht.h - .5) * .11; } return; } const dx = x - f.x, dy = y - f.y; f.x = x; f.y = y; f.weg += Math.hypot(dx, dy); if (f.weg > 5 && finger.size === 1) { const k = 2.3 * kam.ty / sicht.h; kam.gi -= dx * k; kam.ne = klemm(kam.ne + dy * k, -1.0, 1.0); kam.frei = 0; } });
+    el.addEventListener('pointerdown', e => { const [x, y] = ort(e); finger.set(e.pointerId, { x, y, weg: 0, t: performance.now() }); try { el.setPointerCapture(e.pointerId); } catch (f) { /* egal */ } klang(); });
+    const hebt = e => { const f = finger.get(e.pointerId); finger.delete(e.pointerId); if (f && f.weg < 9 && performance.now() - f.t < 320 && e.type === 'pointerup') hochfahren(); }; el.addEventListener('pointerup', hebt); el.addEventListener('pointercancel', hebt); el.addEventListener('pointerleave', () => { kam.mx = kam.my = 0; });
+    el.addEventListener('wheel', e => { e.preventDefault(); rad = klemm(rad - e.deltaY * .003, -1.5, 1.5); }, { passive: false }); for (const n of ['touchstart', 'touchmove', 'gesturestart', 'contextmenu']) el.addEventListener(n, e => e.preventDefault(), { passive: false });
+    el.addEventListener('keydown', e => { if (/^Arrow/.test(e.key)) { tasten[e.key] = 1; e.preventDefault(); } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!e.repeat) { klang(); hochfahren(); } } }); el.addEventListener('keyup', e => { delete tasten[e.key]; }); el.addEventListener('blur', () => { tasten = {}; });
+}
+let giX = 0, neX = 0;
+function besucher(dt) {
+    const jetzt = performance.now(); let geh = finger.size > 1 ? 1 : 0; for (const f of finger.values()) if (jetzt - f.t > 380 && f.weg < 60) geh = 1; if (tasten.ArrowUp) geh = 1; if (tasten.ArrowDown) geh = -1; geh += rad; rad *= Math.exp(-dt * 2.2); schub += (geh * 9 - schub) * (1 - Math.exp(-dt * 1.7));
+    if (tasten.ArrowLeft) kam.gi -= dt * .7; if (tasten.ArrowRight) kam.gi += dt * .7; if (finger.size || geh * geh > .01 || Object.keys(tasten).length) kam.frei = 0; else kam.frei += dt; for (let k = 0; k < 3; k++) kam.weg[k] = klemm(kam.weg[k] + kam.f[k] * schub * dt, k === 1 ? -14 : -60, k === 1 ? 14 : 60);
+    const heim = weich(2.5, 7, kam.frei); if (heim > 0) { const d = Math.exp(-dt * .7 * heim); kam.gi = Math.atan2(Math.sin(kam.gi), Math.cos(kam.gi)) * d; if (Math.abs(giX) > 3.3) giX = Math.atan2(Math.sin(giX), Math.cos(giX)); kam.ne *= d; for (let k = 0; k < 3; k++) kam.weg[k] *= d; }
+    const k = 1 - Math.exp(-dt * 6), h = 1 - Math.exp(-dt * 2.2); giX += (kam.gi - giX) * k; neX += (kam.ne - neX) * k; kam.hx = (kam.hx || 0) + ((kam.mx || 0) - (kam.hx || 0)) * h; kam.hy = (kam.hy || 0) + ((kam.my || 0) - (kam.hy || 0)) * h; kam.g = giX + kam.hx; kam.n = neX + kam.hy; turbo *= Math.exp(-dt * .28); if (puls > .1) { puls += dt * 34; if (puls > 90) puls = 0; }
+}
+
+// ---------------------------------------------------------------- Ablauf
+let letzte = 0, handle = 0, zeit = 0, stufe = 1, mittel = 16, folge = 0;
+function messen() { const b = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight; sicht = { b, h }; let d = Math.min(devicePixelRatio || 1, 1.6); d = Math.min(d, Math.sqrt(2.3e6 / (b * h))) * stufe; const pb = Math.max(2, Math.round(b * d)), ph = Math.max(2, Math.round(h * d)); if (pb !== el.width || ph !== el.height) { el.width = pb; el.height = ph; } const z = b < h * .95; if (!R || z !== hoch) { regal(z); neuesWerk(); for (let i = 0; i < 700 || i < 2400 && W.alle.filter(b => b.st === 'warte').length < 11; i++) werk(.05); } }
+function schleife(j) {
+    handle = 0; if (verloren || document.hidden) return; const roh = j - letzte; letzte = j; const dt = klemm(roh / 1000, .001, .1);
+    if (!RUHE) { if (bereit && roh < 1500) { mittel += (roh - mittel) * .08; if (++folge > 50 && mittel > 34 && stufe > .55) { stufe *= .85; folge = 0; messen(); } else if (folge > 9 && mittel > 170 && stufe > .55) { stufe = Math.max(.55, stufe * .72); folge = 0; messen(); } } besucher(dt); const g = WENIG ? .25 : 1; uhr += dt * g; zeit = (zeit + dt * g) % LANG; const v = dt * (WENIG ? .3 : 1 + 1.5 * turbo), n = Math.ceil(v / .034); for (let i = 0; i < n; i++) werk(v / n); W.dreh = 10 + ((W.dreh || 10) - 10 + v * (1.2 + 7 * W.hin[2])) % 6.2831853; kamera(zeit); toene(); }
+    const offen = bild(uhr); if (!RUHE || offen) handle = requestAnimationFrame(schleife);
+}
+const wecke = () => { if (!handle && !verloren) { letzte = performance.now() - 16; handle = requestAnimationFrame(schleife); } };
+function anfang() {
+    standbild(); gl = el.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' }); if (!gl) return ersatzbild();
+    const sicher = f => (...a) => { try { return f(...a); } catch (e) { console.error(e); verloren = true; ersatzbild(); } }; schleife = sicher(schleife);
+    sicher(() => { messen(); if (RUHE) { zeit = PARAM.has('zeit') ? +PARAM.get('zeit') % LANG : [0, 24, 15, 44][MOMENT] || 0; for (let i = 0; i < zeit * 20; i++) werk(.05); if (MOMENT === 2) for (let i = 0; i < 4000 && !(W.t - W.fehler > .45 && W.t - W.fehler < .7); i++) werk(.05); uhr = zeit; } kamera(zeit); aufbau(); eingabe(); bild(uhr); wecke(); })();
+    addEventListener('resize', () => { if (!verloren) { messen(); kamera(zeit); wecke(); } }); document.addEventListener('visibilitychange', () => { if (!document.hidden) wecke(); if (ton) document.hidden ? ton.a.suspend() : ton.a.resume(); });
+    el.addEventListener('webglcontextlost', e => { e.preventDefault(); verloren = true; cancelAnimationFrame(handle); handle = 0; }); el.addEventListener('webglcontextrestored', sicher(() => { verloren = false; erst = 0; aufbau(); wecke(); }));
+}
+requestAnimationFrame(() => setTimeout(anfang, 0));
+</script>
+</body>
+</html>
