@@ -24,6 +24,8 @@ Schalter: ?ruhe  ?moment=1 (der Zeiger lehrt Falsches)  2 (kurz nach dem Stoß) 
     #ersatz { display: none; }
     .ohne-gl #buehne { display: none; }
     .ohne-gl #ersatz { display: block; }
+    .wartet #ersatz { display: block; pointer-events: none; animation: warten .4s .5s both; }      /* solange die Shader übersetzt werden */
+    @keyframes warten { from { opacity: 0; } }
     h1 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 </style>
 </head>
@@ -75,15 +77,14 @@ function ersatzbild() {
 
 // ---------------------------------------------------------------- WebGL
 let gl = null;
-function programm(vs, fs) {
+// Erst alle Shader anstoßen, dann abfragen: Direct3D übersetzt sie so nebeneinander statt nacheinander
+function anstossen(vs, fs) {
     const p = gl.createProgram();
-    for (const [t, q] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
-        const s = gl.createShader(t); gl.shaderSource(s, '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;\n' + q); gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s));
-        gl.attachShader(p, s);
-    }
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p));
+    for (const [t, q] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const s = gl.createShader(t); gl.shaderSource(s, '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;\n' + q); gl.compileShader(s); gl.attachShader(p, s); }
+    gl.linkProgram(p); return p;
+}
+function programm(p) {
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getAttachedShaders(p).map(s => gl.getShaderInfoLog(s)).join('') + gl.getProgramInfoLog(p));
     const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0;
     for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i).name.replace('[0]', ''); u[a] = gl.getUniformLocation(p, a); }
     return { p, u };
@@ -122,7 +123,7 @@ function starte(W) {
         }
         let weiter = true;
         if (!MOMENT) { Lauf.t += dt; weiter = W.schritt(dt, Lauf.t); }
-        W.bild(Lauf.t);
+        W.bild(Lauf.t); document.documentElement.classList.remove('wartet');
         if (weiter && !MOMENT) Lauf.handle = requestAnimationFrame(takt); else Lauf.wach = false;
     };
     Lauf.wecke = () => { if (!Lauf.wach) { Lauf.wach = true; Lauf.letzte = performance.now() - 16; Lauf.handle = requestAnimationFrame(takt); } };
@@ -244,13 +245,16 @@ const Q = 9, FELD = {
 const KLANG = [['f1e9da', 'dcc3a4', '1c2742'], ['5b1a2b', '86303a', 'f2d0bf'], ['ecb95c', 'd38c30', '2a1b36'], ['11393f', '236264', 'ece1c8'], ['c9d5d9', '8badbc', '12224a'], ['2a2342', '4a3866', 'f0b795'], ['ee9a7c', 'd85a3c', '270d2b'], ['f1e4bb', 'e0c176', '1f2c4d']].map(k => k.map(h => [0, 2, 4].map(i => ((parseInt(h.substr(i, 2), 16) / 255 + .055) / 1.055) ** 2.4)));
 const ANZ = 14;
 
+// Z: unter Direct3D zuerst mit einer Grenze, die erst zur Laufzeit bekannt ist: sonst rollt der Übersetzer 288 Matrizen aus und braucht 5 bis 9 Sekunden.
+// Die ausgerollte, schneller rechnende Fassung entsteht nebenbei und löst die erste ab (gleiches Bild).
+let neben = null, spaeter = null;
 const NETZ = `layout(std140)uniform A{mat4 W2[144];vec4 b2[12];vec4 wx[12];vec4 wy[12];vec4 b1[12];};layout(std140)uniform B{mat4 W3[144];vec4 b3[12];vec4 w4[12];vec4 b4;};
 uniform vec2 uB,uW;uniform vec4 uFR[${ANZ}];uniform vec4 uFN[${ANZ}];out vec4 aus;
-void main(){vec2 p=(gl_FragCoord.xy/uB*2.-1.)*uW*vec2(1,-1);vec4 h[36];
-    for(int i=0;i<12;i++)h[i]=sin(wx[i]*p.x+wy[i]*p.y+b1[i]);
-    for(int i=0;i<12;i++){vec4 a=b2[i];for(int j=0;j<12;j++)a+=W2[i*12+j]*h[j];h[12+i]=sin(a);}
-    for(int i=0;i<12;i++){vec4 a=b3[i];for(int j=0;j<12;j++)a+=W3[i*12+j]*h[12+j];h[24+i]=sin(a);}
-    float o=b4.x;for(int i=0;i<12;i++)o+=dot(w4[i],h[24+i]);
+void main(){vec2 p=(gl_FragCoord.xy/uB*2.-1.)*uW*vec2(1,-1);vec4 h[36];int Z=12;
+    for(int i=0;i<Z;i++)h[i]=sin(wx[i]*p.x+wy[i]*p.y+b1[i]);
+    for(int i=0;i<Z;i++){vec4 a=b2[i];for(int j=0;j<Z;j++)a+=W2[i*12+j]*h[j];h[12+i]=sin(a);}
+    for(int i=0;i<Z;i++){vec4 a=b3[i];for(int j=0;j<Z;j++)a+=W3[i*12+j]*h[12+j];h[24+i]=sin(a);}
+    float o=b4.x;for(int i=0;i<Z;i++)o+=dot(w4[i],h[24+i]);
     int k=0;for(int i=0;i<${ANZ};i++)if(p.x>=uFR[i].x&&p.y>=uFR[i].y&&p.x<uFR[i].z&&p.y<uFR[i].w){k=i;break;}
     ivec3 n=ivec3(uFN[k].xyz+.5);int l=(n.x-1)*12;aus=vec4(o,h[l+(n.y>>2)][n.y&3],h[l+(n.z>>2)][n.z&3],1);}`;
 const MALEN = `uniform sampler2D uT;uniform vec2 uB,uW;uniform vec4 uFR[${ANZ}];uniform vec4 uFN[${ANZ}];uniform vec3 uK[24];uniform float uZ,uScharf,uPx,uR;out vec4 aus;
@@ -307,8 +311,9 @@ const W = {
     dichte: 2,
     aufbau() {
         if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error('keine Gleitkomma-Ziele');
-        P = { n: programm(VOLL, NETZ), m: programm(VOLL, MALEN) }; leer = gl.createVertexArray(); Z = null; schmutz = true; gm = '';
-        UA = gl.createBuffer(); UB = gl.createBuffer(); [[UA, 'A', 0], [UB, 'B', 1]].forEach(([b, n, i]) => { gl.bindBuffer(gl.UNIFORM_BUFFER, b); gl.bufferData(gl.UNIFORM_BUFFER, 2560 * 4, gl.DYNAMIC_DRAW); gl.bindBufferBase(gl.UNIFORM_BUFFER, i, b); gl.uniformBlockBinding(P.n.p, gl.getUniformBlockIndex(P.n.p, n), i); });
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info'), d3d = /Direct3D|D3D11/.test(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+        const q = [d3d ? NETZ.replace('Z=12', 'Z=uB.x>0.?12:0') : NETZ, MALEN].map(f => anstossen(VOLL, f)); neben = d3d && gl.getExtension('KHR_parallel_shader_compile'); spaeter = neben ? anstossen(VOLL, NETZ) : null; P = { n: programm(q[0]), m: programm(q[1]) }; leer = gl.createVertexArray(); Z = null; schmutz = true; gm = '';
+        UA = gl.createBuffer(); UB = gl.createBuffer(); [[UA, 'A', 0], [UB, 'B', 1]].forEach(([b, n, i]) => { gl.bindBuffer(gl.UNIFORM_BUFFER, b); gl.bufferData(gl.UNIFORM_BUFFER, 2560 * 4, gl.DYNAMIC_DRAW); gl.bindBufferBase(gl.UNIFORM_BUFFER, i, b); }); this.bloecke();
     },
     groesse(b, h) {
         gB = b; gH = h; const z = b < h * .9;
@@ -319,13 +324,15 @@ const W = {
         }
         WX = Math.max(S.b / (z ? .80 : .78), S.h * b / h / (z ? .60 : .52)) / 2; WY = WX * h / b;
         const F = FELD[z ? 'hoch' : 'quer'], r = new Float32Array(ANZ * 4), n = new Float32Array(ANZ * 4); F.forEach((f, i) => { r.set(f.slice(0, 4), i * 4); n.set(f.slice(4), i * 4); });
-        for (const p of [P.n, P.m]) { gl.useProgram(p.p); gl.uniform4fv(p.u.uFR, r); gl.uniform4fv(p.u.uFN, n); gl.uniform2f(p.u.uW, WX, WY); }
+        this.felder = p => { gl.useProgram(p.p); gl.uniform4fv(p.u.uFR, r); gl.uniform4fv(p.u.uFN, n); gl.uniform2f(p.u.uW, WX, WY); }; this.felder(P.n); this.felder(P.m);
         gl.uniform3fv(P.m.u.uK, new Float32Array(KLANG.flat(2)));
         if (Z) { gl.deleteTexture(Z.t); gl.deleteFramebuffer(Z.f); } const nb = Math.round(Math.min(el.width, b * netzTeil * 1.0 * Math.sqrt(Lauf.stufe) + 8)), nh = Math.round(nb * h / b), t = textur(nb, nh, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, gl.LINEAR), fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); Z = { t, f: fb, b: nb, h: nh }; schmutz = true;
         if (MOMENT && gm !== b + 'x' + h) { gm = b + 'x' + h; this.moment(MOMENT); }
     },
+    bloecke() { ['A', 'B'].forEach((n, i) => gl.uniformBlockBinding(P.n.p, gl.getUniformBlockIndex(P.n.p, n), i)); },
     schritt(dt) { return RUHE ? false : schritt(dt); },
     bild() {
+        if (spaeter && gl.getProgramParameter(spaeter, neben.COMPLETION_STATUS_KHR)) { gl.deleteProgram(P.n.p); P.n = programm(spaeter); spaeter = null; this.bloecke(); this.felder(P.n); }
         gl.bindVertexArray(leer);
         if (schmutz) { ordne(); gl.bindFramebuffer(gl.FRAMEBUFFER, Z.f); gl.viewport(0, 0, Z.b, Z.h); gl.useProgram(P.n.p); gl.uniform2f(P.n.u.uB, Z.b, Z.h); gl.drawArrays(gl.TRIANGLES, 0, 3); schmutz = false; }
         const u = P.m.u; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, el.width, el.height); gl.useProgram(P.m.p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, Z.t); gl.uniform1i(u.uT, 0); gl.uniform2f(u.uB, el.width, el.height);
@@ -338,8 +345,8 @@ const W = {
         anz.set(L.w); guete = L.guete; sch = schaerfe(guete); schmutz = true; if (m === 1) sch = 3;
     }
 };
-starte(W);
-eingabe(zeig);
+ersatzbild(); document.documentElement.classList.replace('ohne-gl', 'wartet');      // erst das schlichte Bild zeigen, dann rechnen
+requestAnimationFrame(() => setTimeout(() => { starte(W); eingabe(zeig); }, 0));
 </script>
 </body>
 </html>

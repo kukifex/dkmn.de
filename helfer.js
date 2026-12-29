@@ -4,7 +4,7 @@
    3. ?bewegung=1: volle Bewegung, auch wenn das Gerät Animationen abgeschaltet hat (der Besucher hat es in der Leiste gewählt) */
 (function () {
     'use strict';
-    var q = new URLSearchParams(location.search), f = Math.min(1, Math.max(.35, +q.get('tempo') || 1)), bereit = false, aussen = window.parent !== window;
+    var q = new URLSearchParams(location.search), f = Math.min(1, Math.max(.35, +q.get('tempo') || 1)), bereit = false, vor = false, aussen = window.parent !== window;
     var raf = window.requestAnimationFrame.bind(window);
     function sag(was, wert) { if (aussen) { window.parent.postMessage({ dkmn: was, wert: wert }, '*'); } }
 
@@ -20,7 +20,8 @@
     }
 
     // ---------- erstes Bild, Abbruch ----------
-    function fertig() { if (!bereit) { bereit = true; raf(function () { raf(function () { sag('bereit'); }); }); } }
+    // Solange eine Variante nur ihr einfaches Startbild zeichnet, traegt <html> data-vorstufe: dann bleibt das Vorschaubild noch stehen
+    function fertig() { if (document.documentElement.dataset.vorstufe) { if (!vor) { vor = true; sag('vorstufe'); } return; } if (!bereit) { bereit = true; raf(function () { raf(function () { sag('bereit'); }); }); } }
     var hole = HTMLCanvasElement.prototype.getContext, gl = false;
     HTMLCanvasElement.prototype.getContext = function (art) {
         var c = hole.apply(this, arguments);

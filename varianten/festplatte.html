@@ -63,15 +63,14 @@ const klemm = (x, a, b) => x < a ? a : x > b ? b : x;
 const glatt = (a, b, x) => { x = klemm((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
 const misch = (a, b, t) => a + (b - a) * t;
 
-function programm(gl, vs, fs) {
+// Erst alle Shader anstoßen, dann abfragen: Direct3D übersetzt sie so nebeneinander statt nacheinander
+function anstossen(gl, vs, fs) {
     const p = gl.createProgram();
-    for (const [art, text] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
-        const s = gl.createShader(art); gl.shaderSource(s, text); gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s));
-        gl.attachShader(p, s);
-    }
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p));
+    for (const [art, text] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const s = gl.createShader(art); gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(p, s); }
+    gl.linkProgram(p); return p;
+}
+function programm(gl, p) {
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getAttachedShaders(p).map(s => gl.getShaderInfoLog(s)).join('') + gl.getProgramInfoLog(p));
     const ort = {};
     p.u = n => n in ort ? ort[n] : (ort[n] = gl.getUniformLocation(p, n));
     return p;
@@ -162,7 +161,7 @@ function starten(app) {
     cv.addEventListener('webglcontextrestored', () => { aufbauen(); an(); });
     let ok = false;
     try { ok = aufbauen(); } catch (f) { console.error(f); if (STAND) document.title = 'FEHLER ' + f.message; const d = FRAGE.has('fehler') && document.body.appendChild(document.createElement('pre')); if (d) { d.textContent = f.message; d.style.cssText = 'position:absolute;top:0;left:0;color:red;font:12px monospace;white-space:pre-wrap'; } }
-    if (!ok) { document.body.classList.add('ohne-gl'); return; }
+    if (!ok) { cv.style.opacity = ''; document.body.classList.add('ohne-gl'); return; }
     const stand = () => { app.stand(MOMENT, W, H); app.bild(gl, true); };
     let warte = 0;
     addEventListener('resize', () => { cancelAnimationFrame(warte); warte = requestAnimationFrame(() => { groesse(); traege = 0; if (STAND) stand(); else app.bild(gl); }); });
@@ -535,7 +534,7 @@ const app = {
     aufbau(gl) {
         flt = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
         // Das feste Bild wird als Wurzel gespeichert, damit auch 8 Bit ohne sichtbare Stufen reichen
-        pF = programm(gl, VS_VOLL, FS_FEST.replace('aus = c;', 'aus = vec4(sqrt(max(c.rgb, 0.)) + (hash(gl_FragCoord.xy + uJit * 91.) - .5) / 400., c.a);')); pB = programm(gl, VS_VOLL, FS_BILD);
+        const q = [FS_FEST.replace('aus = c;', 'aus = vec4(sqrt(max(c.rgb, 0.)) + (hash(gl_FragCoord.xy + uJit * 91.) - .5) / 400., c.a);'), FS_BILD].map(f => anstossen(gl, VS_VOLL, f)); pF = programm(gl, q[0]); pB = programm(gl, q[1]);
         const tex = (e, f) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + e); gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; };
         gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
         tSpur = tex(1, gl.LINEAR); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, SPT, SPR, 0, gl.RED, gl.UNSIGNED_BYTE, spurkarte());
@@ -593,7 +592,8 @@ const app = {
         gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 };
-starten(app);
+if (STAND) starten(app);
+else { cv.style.opacity = 0; requestAnimationFrame(() => setTimeout(() => starten(app), 0)); }      // erst das schlichte DKMN zeigen, dann rechnen
 </script>
 </body>
 </html>

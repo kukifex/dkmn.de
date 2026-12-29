@@ -363,7 +363,7 @@ void main(){float R=vA.x,H=vA.y,art=vA.z,z=vA.w,lad=max(clamp(vB.y,0.,1.3),art*.
     vec3 grund=art>.5?vec3(.33,.012,.009)*(.86+.28*h1(z*11.)):mix(vec3(.013,.0145,.018),vec3(.030,.033,.039),h1(z*7.)),hell=art>.5?vec3(.60,.13,.075):vec3(.17,.18,.19);
     alb=mix(grund,mix(hell,grund,mi),st);rau=.34;
     if(blech>0.){vec2 q=vQ/R;float a=z*3.2;q=mat2(cos(a),-sin(a),sin(a),cos(a))*q;float kerbe=min(abs(q.x),abs(q.y))*R,lk=max(abs(q.x),abs(q.y)),b=max(.13,R*.030),kv=smoothstep(b+fw,b*.25,kerbe)*smoothstep(.66,.60,lk);
-        vec2 kn=abs(q.x)<abs(q.y)?vec2(sign(q.x),0):vec2(0,sign(q.y));kn=mat2(cos(a),sin(a),-sin(a),cos(a))*kn;
+        vec2 kn=abs(q.x)<abs(q.y)?vec2(sign(q.x),0.):vec2(0.,sign(q.y));kn=mat2(cos(a),sin(a),-sin(a),cos(a))*kn;
         vec3 nb=normalize(vec3(ti.x*.16,1.,ti.y*.16)+vec3(vQ.x,0,vQ.y)/R*.05);nb=normalize(nb+vec3(kn.x,0,kn.y)*kv*.75);n=normalize(mix(n,nb,blech));
         alb=mix(alb,vec3(.27,.275,.285)*(1.+1.8*lad)*(1.-.45*kv)*(.82+.3*h1(z*23.)),blech);met=blech;rau=mix(rau,.42,blech);ab=1.-.65*blech*smoothstep(.55,.0,lippe-r);}
     float ao=verdeckt(vP,vN)*ab,nl=max(dot(n,uL),0.),sh=dot(vN,uL)>0.?schatten(vP,vN):0.;vec3 h=normalize(v+uL),rf=reflect(-v,n);float nv=max(dot(n,v),.02);

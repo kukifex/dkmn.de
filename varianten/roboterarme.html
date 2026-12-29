@@ -406,10 +406,10 @@ vec3 stoff(vec3 p,vec3 n,vec3 alb,vec3 f0,float ra,float met,float ao){vec3 v=no
     c+=alb*(1.-met)*(um+schriftstreu(p,n)*.62)*ao;c+=(raum(r,ra)+schriftglanz(p,r,ra)*1.1)*Fe*ao;return c;}
 `;
 const VSM = `layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;uniform mat4 uVP,uM;uniform float uSp;out vec3 vP,vN;flat out float vM;void main(){vec4 p=uM*vec4(aP,1.);vP=p.xyz;vN=mat3(uM)*aN.xyz;vM=aN.w;p.y*=uSp;gl_Position=uVP*p;}`;
-const FSM = LICHT + `in vec3 vP,vN;flat in float vM;uniform vec3 uF;uniform vec4 uTip;out vec4 aus;void main(){vec3 n=normalize(vN),v=normalize(uO-vP);if(dot(n,v)<0.)n=normalize(n-v*dot(n,v)*1.02);int m=int(vM+.5);
+const FSM = LICHT + `in vec3 vP,vN;flat in float vM;uniform vec3 uF;uniform vec4 uTip;out vec4 aus;void teil(){vec3 n=normalize(vN),v=normalize(uO-vP);if(dot(n,v)<0.)n=normalize(n-v*dot(n,v)*1.02);int m=int(vM+.5);
     if(m==4){aus=pack(uTip.rgb);return;}
     vec3 alb=uF,f0=vec3(.045);float ra=.24,met=0.;if(m==1){alb=vec3(.022,.021,.021);ra=.42;}if(m==2){alb=vec3(0.);f0=vec3(.60,.575,.54);ra=.27;met=1.;}if(m==3){alb=vec3(.012);ra=.58;}
-    float ao=.45+.55*smoothstep(0.,.5,vP.y);aus=pack(stoff(vP,n,alb,f0,ra,met,ao));}`;
+    float ao=.45+.55*smoothstep(0.,.5,vP.y);aus=pack(stoff(vP,n,alb,f0,ra,met,ao));}void main(){teil();}`;
 const VSH = `layout(location=0)in vec3 aP;uniform mat4 uVP,uM;void main(){gl_Position=uVP*uM*vec4(aP,1.);}`;
 const FSH = `void main(){}`;
 // Leuchtspur: Rechteck je Teilstück, dem Auge zugewandt

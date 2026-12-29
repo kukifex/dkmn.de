@@ -551,7 +551,7 @@ const FS = `#define STUFEN 7
 ` + G_LICHT + G_SCHRIFT + `in vec3 vP,vN;in vec2 vU;flat in ivec2 vM;uniform vec4 uGl;uniform float uKalt[10];uniform float uHell;uniform int uZahl;out vec4 aus;
 float kalt(float y){float t=clamp((uGl.w-y)*uKalt[8],0.,6.99);int i=int(t);return mix(uKalt[i],uKalt[i+1],smoothstep(.35,.65,fract(t)));}
 vec3 lampe(float k){return mix(vec3(1.,.69,.38),vec3(.70,.86,1.),k)*mix(1.,.92,k);}
-void main(){vec3 n=normalize(vN),v=normalize(uAuge-vP),c=vec3(0);int m=vM.x,t=vM.y;if(dot(n,v)<0.)n=-n;float k=kalt(vP.y),alpha=1.;
+void teil(){vec3 n=normalize(vN),v=normalize(uAuge-vP),c=vec3(0);int m=vM.x,t=vM.y;if(dot(n,v)<0.)n=-n;float k=kalt(vP.y),alpha=1.;
     vec3 licht=lampe(k)*uHell;
     if(m==${LEUCHTE}){float g=vU.y;c=licht*(2.9+3.6*exp(-g*g*2.6))*(.35+.65*dot(n,v));aus=pack(c);return;}
     vec3 F0=vec3(1.,.70,.33);float rau=.20,strich=0.,a=1.;vec3 bieg=n;vec4 sp=vec4(0);
@@ -578,7 +578,7 @@ void main(){vec3 n=normalize(vN),v=normalize(uAuge-vP),c=vec3(0);int m=vM.x,t=vM
     vec3 lg=normalize(vec3(uGl.x,clamp(r.y,uGl.y-.35,uGl.y+.35),uGl.z));c+=glanz(n,v,lg,F0,rau+.10)*vec3(1.,.90,.72)*.95*o*toen;      // wandernder Glanz: schmale senkrechte Lampe
     // Licht der Buchstaben auf Nachbarteile: Zylinder als warme Fläche
     if(m!=${SCHILD}&&m!=${SCHNITT}){for(int i=0;i<uZahl;i++){vec3 q=vP-vec3(0,uTr[i].x,0);float R=length(q.xz);vec3 z=vec3(q.xz*1.9/max(R,.1),0).xzy;z.y=clamp(q.y,-uTr[i].y*.5,uTr[i].y*.5);vec3 l=z-q;float d2=dot(l,l);l/=sqrt(d2+1e-4);c+=F0*licht*sat(dot(n,l)*.6+.3)*.10/(d2+.22)*a*smoothstep(-.2,.9,vP.z/max(R,.1))*step(1.5,R);}}
-    aus=pack(c);aus.a=alpha;}`;
+    aus=pack(c);aus.a=alpha;}void main(){teil();}`;
 const VSS = `layout(location=0)in vec3 aP;layout(location=2)in vec2 aU;layout(location=3)in vec2 aM;uniform mat4 uLM;out vec2 vU;flat out ivec2 vM;void main(){vU=aU;vM=ivec2(aM+.5);gl_Position=uLM*vec4(aP,1);}`;
 const FSS = G_MATH + G_SCHRIFT + `in vec2 vU;flat in ivec2 vM;void main(){if((vM.x==${SCHILD}||vM.x==${INNEN})&&schrift(vU,vM.y)<.012)discard;}`;
 const FSG = G_MATH + `uniform vec2 uB;uniform vec4 uGr;uniform float uKalt[10];uniform sampler2D uX;out vec4 aus;void main(){vec2 q=(gl_FragCoord.xy/uB-.5)*vec2(uB.x/uB.y,1.);

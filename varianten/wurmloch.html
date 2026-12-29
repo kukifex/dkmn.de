@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<!--
+DKMN, Durch das Wurmloch
+Idee:    Man schwebt vor einem Wurmloch, wird hineingezogen, fliegt durch einen Schacht aus gebogenem Sternenlicht und am Ende durch das helle Tor DKMN - und ist wieder am Anfang.
+Technik: WebGL2 ohne Bibliothek. Die Lichtwege werden je Bild als Tabelle gerechnet (Blickwinkel zur Achse -> durchlaufener Winkel), der Bildpunkt schlägt nur nach.
+         Der Schacht besteht aus neun Wolkenschalen mit echter Parallaxe, beleuchtet vom Tor; Lichtbahnen, Schein und Bewegungsunschärfe in kleinen Nachläufen.
+Richtig: Mündung = kugelsymmetrisches Wurmloch mit Schlund und Trichter: der ganze Himmel wird gebogen, Sterne nahe am Rand werden Bögen und Doppelbilder.
+         Die schwebenden Kugeln sind kleine Durchgänge in andere Welten; ihr Bild folgt der exakten Lösung (vollständiges elliptisches Integral), auch die Beugung um sie herum.
+Bedienung: Ziehen lenkt, Halten beschleunigt, Pfeiltasten lenken, Eingabetaste gibt Schub. Klang erst nach der ersten Berührung.
+Schalter: ?ruhe  ?moment=1 (vor der Mündung)  2 (im Schacht, eine andere Welt zieht vorbei)  3 (kurz vor dem Tor)
+-->
+<html lang="de">
+<head>
+<script src="../helfer.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#070d17">
+<title>DKMN</title>
+<style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #070d17; overscroll-behavior: none; }
+    #buehne, #ersatz { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #buehne { z-index: 1; touch-action: none; cursor: grab; outline: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+    #buehne.zieht { cursor: grabbing; }
+    #buehne:focus-visible { outline: 2px solid #ffd9a0; outline-offset: -5px; }
+    #ersatz { display: none; }
+    .ohne-gl #ersatz { display: block; }
+    .ohne-gl #buehne { display: none; }
+    h1 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<h1>DKMN</h1>
+<svg id="ersatz" aria-hidden="true" preserveAspectRatio="xMidYMid meet" fill="#ffe2b4"></svg>
+<canvas id="buehne" role="img" tabindex="0" aria-label="Flug durch ein Wurmloch, am Ende leuchtet DKMN als Tor"></canvas>
+<script>
+'use strict';
+// ---------------------------------------------------------------- Schalter
+const PARAM = new URLSearchParams(location.search);
+const MOMENT = PARAM.has('moment') ? (+PARAM.get('moment') || 1) : 0;
+const RUHE = PARAM.has('ruhe') || MOMENT > 0;
+const WENIG = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const el = document.getElementById('buehne');
+const klemm = (x, a, b) => x < a ? a : x > b ? b : x;
+const weich = (a, b, x) => { x = klemm((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+const misch = (a, b, t) => a + (b - a) * t;
+
+// ---------------------------------------------------------------- Buchstaben: eigene Grotesk, Versalhöhe 1, y nach unten
+const GLYPHE = {
+    D: (w, s, b) => `M0 0H${w * .46}C${w * .82} 0 ${w} .2 ${w} .5S${w * .82} 1 ${w * .46} 1H0Z` +
+        `M${s} ${b}V${1 - b}H${w * .44}C${w - s - .09} ${1 - b} ${w - s} .73 ${w - s} .5S${w - s - .09} ${b} ${w * .44} ${b}Z`,
+    K: (w, s) => {
+        const a = s * 1.24, y1 = .40, y2 = y1 + s * 1.36, o = w - a - .015;
+        const t = .36, px = o + (s - o) * (1 - t) + a * .1, py = y1 * (1 - t);
+        return `M0 0H${s}V1H0Z M${o} 0H${w - .015}L${s} ${y2}V${y1}Z M${px} ${py + .06}L${w} 1H${w - a}L${s + (px - s) * .30} ${y1 + .13}Z`;
+    },
+    M: (w, s) => {
+        const d = s * 1.12, m = w / 2, v = .80;
+        return `M0 0H${s}V1H0Z M${w - s} 0H${w}V1H${w - s}Z M0 0H${d}L${m} ${v - s * 1.35}V${v}H${m - s * .32}Z M${w} 0L${m + s * .32} ${v}H${m}V${v - s * 1.35}L${w - d} 0Z`;
+    },
+    N: (w, s) => {
+        const d = s * 1.12;
+        return `M0 0H${s}V1H0Z M${w - s} 0H${w}V1H${w - s}Z M0 0H${d}L${w} 1H${w - d}Z`;
+    }
+};
+function satz(zwei, s = .2, b = .17) {
+    const z = zwei ? [['D', 0, 0, .83], ['K', .97, 0, .87], ['M', 0, 1.2, .94], ['N', 1.08, 1.2, .76]]
+        : [['D', 0, 0, .76], ['K', .90, 0, .79], ['M', 1.79, 0, .95], ['N', 2.90, 0, .77]];
+    const q = z.map(([c, x, y, w]) => ({ c, x, y, w, pfad: GLYPHE[c](w, s, b) }));
+    return { b: Math.max(...q.map(l => l.x + l.w)), h: zwei ? 2.2 : 1, z: q };
+}
+function ersatzbild() {
+    const zwei = innerWidth < innerHeight * .9, S = satz(zwei), v = document.getElementById('ersatz');
+    v.setAttribute('viewBox', `${-.7 * S.b} ${-.5} ${S.b * 2.4} ${S.h + 1}`);
+    v.innerHTML = S.z.map(l => `<path transform="translate(${l.x} ${l.y})" d="${l.pfad}"/>`).join('');
+    document.documentElement.classList.add('ohne-gl'); delete document.documentElement.dataset.vorstufe;
+}
+// Abstandsfeld der Buchstaben: exakte Entfernung (zwei Durchläufe mit Parabeln), Einheit Versalhöhe, innen negativ
+const RAND = .5;
+function abstandsfeld(S, je = 150) {
+    const nx = Math.ceil((S.b + 2 * RAND) * je), ny = Math.ceil((S.h + 2 * RAND) * je);
+    const c = document.createElement('canvas'); c.width = nx; c.height = ny;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    for (const l of S.z) { g.setTransform(je, 0, 0, je, (RAND + l.x) * je, (RAND + l.y) * je); g.fill(new Path2D(l.pfad), 'nonzero'); }
+    const p = g.getImageData(0, 0, nx, ny).data, n = nx * ny, A = new Float32Array(n), B = new Float32Array(n), INF = 1e9;
+    for (let i = 0; i < n; i++) {
+        const a = p[i * 4 + 3] / 255;
+        A[i] = a >= 1 ? 0 : a <= 0 ? INF : Math.max(0, .5 - a) ** 2;
+        B[i] = a <= 0 ? 0 : a >= 1 ? INF : Math.max(0, a - .5) ** 2;
+    }
+    const m = Math.max(nx, ny), f = new Float64Array(m), v = new Int32Array(m), z = new Float64Array(m + 1);
+    function zeile(F, o, st, k) {
+        for (let q = 0; q < k; q++) f[q] = F[o + q * st];
+        let j = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
+        for (let q = 1; q < k; q++) {
+            let s;
+            do { const r = v[j]; s = (f[q] - f[r] + q * q - r * r) / (q - r) / 2; } while (s <= z[j] && --j > -1);
+            j++; v[j] = q; z[j] = s; z[j + 1] = INF;
+        }
+        j = 0;
+        for (let q = 0; q < k; q++) { while (z[j + 1] < q) j++; const r = v[j]; F[o + q * st] = (q - r) * (q - r) + f[r]; }
+    }
+    for (const F of [A, B]) { for (let x = 0; x < nx; x++) zeile(F, x, nx, ny); for (let y = 0; y < ny; y++) zeile(F, y * nx, 1, nx); }
+    for (let i = 0; i < n; i++) A[i] = (Math.sqrt(A[i]) - Math.sqrt(B[i])) / je;
+    return { nx, ny, d: A, b: S.b, h: S.h };
+}
+
+// ---------------------------------------------------------------- WebGL-Helfer
+let gl = null, bereit = false, verloren = false, P = {}, T = {}, Z = {}, LEER = null, parallel = null, aufgaben = [], seitFertig = 0;
+const KOPF = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+`;
+const VS = KOPF + `out vec2 vUv; void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); vUv=p; gl_Position=vec4(p*2.-1.,0.,1.); }`;
+function programm(name, fs) {
+    const p = gl.createProgram();
+    for (const [art, q] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, KOPF + 'in vec2 vUv; out vec4 aus;\n' + fs]]) { const s = gl.createShader(art); gl.shaderSource(s, q); gl.compileShader(s); gl.attachShader(p, s); }
+    gl.linkProgram(p); P[name] = { p, u: null };
+}
+const uebersetzt = n => !parallel || gl.getProgramParameter(P[n].p, parallel.COMPLETION_STATUS_KHR);
+function pruefe(n) {
+    const o = P[n]; if (o.u) return;
+    if (!gl.getProgramParameter(o.p, gl.LINK_STATUS)) throw new Error('Shader ' + n + ': ' + gl.getProgramInfoLog(o.p) + gl.getAttachedShaders(o.p).map(s => gl.getShaderInfoLog(s)).join(' '));
+    o.u = {}; const k = gl.getProgramParameter(o.p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < k; i++) { const a = gl.getActiveUniform(o.p, i); o.u[a.name.replace('[0]', '')] = { o: gl.getUniformLocation(o.p, a.name), t: a.type }; }
+}
+function male(n, werte, ziel, teil) {
+    const o = P[n]; pruefe(n); gl.useProgram(o.p); let e = 0;
+    for (const k in werte) {
+        const u = o.u[k], w = werte[k]; if (!u) continue;
+        switch (u.t) {
+            case gl.FLOAT: w.length ? gl.uniform1fv(u.o, w) : gl.uniform1f(u.o, w); break;
+            case gl.FLOAT_VEC2: gl.uniform2fv(u.o, w); break;
+            case gl.FLOAT_VEC3: gl.uniform3fv(u.o, w); break;
+            case gl.FLOAT_VEC4: gl.uniform4fv(u.o, w); break;
+            case gl.FLOAT_MAT3: gl.uniformMatrix3fv(u.o, false, w); break;
+            case gl.INT: gl.uniform1i(u.o, w); break;
+            default: gl.activeTexture(gl.TEXTURE0 + e); gl.bindTexture(gl.TEXTURE_2D, w.t || w); gl.uniform1i(u.o, e++);
+        }
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, ziel ? ziel.f : null);
+    const b = ziel ? ziel.b : el.width, h = ziel ? ziel.h : el.height;
+    gl.viewport(0, 0, b, h);
+    if (teil) { gl.enable(gl.SCISSOR_TEST); gl.scissor(teil[0], teil[1], teil[2], teil[3]); }
+    gl.bindVertexArray(LEER); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (teil) gl.disable(gl.SCISSOR_TEST);
+}
+function flaeche(b, h, { form = gl.RGBA16F, art = gl.HALF_FLOAT, wieder = gl.CLAMP_TO_EDGE, wiederY = wieder, stufen = false } = {}) {
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    const n = stufen ? Math.floor(Math.log2(Math.max(b, h))) + 1 : 1;
+    gl.texStorage2D(gl.TEXTURE_2D, n, form, b, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, stufen ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wieder); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wiederY);
+    const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    return { t, f, b, h };
+}
+const weg = z => { if (z) { gl.deleteTexture(z.t); gl.deleteFramebuffer(z.f); } };
+
+// ---------------------------------------------------------------- Shader: gemeinsames Rauschen
+const RAUSCH = `
+const float PI=3.14159265;
+uvec2 pcg2(uvec2 v){ v=v*1664525u+1013904223u; v.x+=v.y*1664525u; v.y+=v.x*1664525u; v^=v>>16u; v.x+=v.y*1664525u; v.y+=v.x*1664525u; v^=v>>16u; return v; }
+uvec3 pcg3(uvec3 v){ v=v*1664525u+1013904223u; v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y; v^=v>>16u; v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y; return v; }
+vec2 h2(ivec2 p){ uvec2 u=pcg2(uvec2(p)); return vec2(u&0xffffu)/65535.; }
+vec3 h3(ivec3 p){ uvec3 u=pcg3(uvec3(p)); return vec3(u&0xffffu)/65535.; }
+float gd(ivec3 i, vec3 f){ return dot(h3(i)*2.-1.,f); }
+float n3(vec3 p){ ivec3 i=ivec3(floor(p)); vec3 f=p-floor(p), u=f*f*f*(f*(f*6.-15.)+10.);
+  float a=mix(gd(i,f),gd(i+ivec3(1,0,0),f-vec3(1,0,0)),u.x), b=mix(gd(i+ivec3(0,1,0),f-vec3(0,1,0)),gd(i+ivec3(1,1,0),f-vec3(1,1,0)),u.x);
+  float c=mix(gd(i+ivec3(0,0,1),f-vec3(0,0,1)),gd(i+ivec3(1,0,1),f-vec3(1,0,1)),u.x), d=mix(gd(i+ivec3(0,1,1),f-vec3(0,1,1)),gd(i+ivec3(1,1,1),f-vec3(1,1,1)),u.x);
+  return mix(mix(a,b,u.y),mix(c,d,u.y),u.z); }
+float fbm(vec3 p){ float s=0.,a=.5; for(int i=0;i<5;i++){ s+=a*n3(p); p=p*2.03+vec3(17.3,9.1,4.7); a*=.5; } return s; }
+`;
+// ein Bild, sofort da: Buchstaben hell auf Nachtblau, an derselben Stelle wie im fertigen Bild
+const FS_ERST = `uniform sampler2D uSdf; uniform vec2 uFeld; uniform vec4 uSatz; uniform float uBreit;
+void main(){ vec2 q=(vUv*2.-1.)*uFeld; vec2 p=q/uBreit*uSatz.x*.5; p.y=-p.y; vec2 u=(p+uSatz.xy*.5+uSatz.z)/(uSatz.xy+2.*uSatz.z);
+  float d=texture(uSdf,u).r, w=fwidth(d)+1e-5, m=smoothstep(w,-w,d), g=exp(-max(d,0.)*5.);
+  float r=length(q); vec3 c=mix(vec3(.030,.062,.11),vec3(.012,.022,.04),smoothstep(0.,1.1,r));
+  c+=vec3(1.,.62,.28)*g*.20; c=mix(c,vec3(1.,.93,.78),m); aus=vec4(c,1.); }`;
+// Wolkenschale 1: kachelbare Dichte und feine Fäden
+const FS_WOLKE1 = RAUSCH + `
+float g2(ivec2 i, ivec2 per, int s, vec2 f){ i=((i%per)+per)%per; return dot(h2(i+ivec2(s*131,s*77))*2.-1.,f); }
+float pn(vec2 p, ivec2 per, int s){ ivec2 i=ivec2(floor(p)); vec2 f=p-floor(p), u=f*f*f*(f*(f*6.-15.)+10.);
+  return mix(mix(g2(i,per,s,f),g2(i+ivec2(1,0),per,s,f-vec2(1,0)),u.x),mix(g2(i+ivec2(0,1),per,s,f-vec2(0,1)),g2(i+ivec2(1,1),per,s,f-vec2(1,1)),u.x),u.y); }
+void main(){ vec2 p=vUv;
+  vec2 w=vec2(pn(p*vec2(3,3),ivec2(3),1),pn(p*vec2(3,3),ivec2(3),2)); p+=w*.11;
+  
+  float s=0.,a=.62,f=0.,b=.5; ivec2 per=ivec2(4,3); int k=5;
+  for(int i=0;i<6;i++){ float n=pn(p*vec2(per),per,k); s+=a*(i<2?n*1.35:abs(n)*1.8-.34); f+=b*(1.-min(1.,abs(n)*3.4)); a*=i<2?.60:.50; b*=.6; per*=2; k++; }
+  float d=.5+s*.95; float fa=pow(clamp(f/1.15,0.,1.),4.);
+  aus=vec4(d,fa,0.,1.); }`;
+// Wolkenschale 2: Steigung der Dichte dazu (für das Licht vom Tor), leicht geglättet
+const FS_WOLKE2 = `uniform sampler2D uT; void main(){ vec2 e=1./vec2(textureSize(uT,0)); vec4 m=texture(uT,vUv);
+  float gx=0., gy=0.;
+  for(int i=0;i<4;i++){ float k=float(i), r=5.+k*k*5., g=.55/(1.+k*.5);      // vier Weiten: weiche, körperhafte Schatten statt Fell
+    gx+=(texture(uT,vUv+vec2(e.x*r,e.y*r*.4)).r-texture(uT,vUv-vec2(e.x*r,-e.y*r*.4)).r)*g;
+    gy+=(texture(uT,vUv+vec2(-e.x*r*.4,e.y*r)).r-texture(uT,vUv-vec2(e.x*r*.4,e.y*r)).r)*g; }
+  aus=vec4(m.r,m.g,gx,gy); }`;
+const RICHTUNG = `vec3 dir(){ float a=(vUv.x-.5)*2.*PI, h=(vUv.y-.5)*PI; return vec3(sin(a)*cos(h),sin(h),cos(a)*cos(h)); }`;
+// der Himmel vor der Mündung: kühler Nebel mit Staubbahnen
+const FS_HIMMEL = RAUSCH + RICHTUNG + `
+void main(){ vec3 d=dir(); vec3 w=vec3(fbm(d*1.6+3.),fbm(d*1.6+31.),fbm(d*1.6+57.)); vec3 q=d*2.1+w*1.9;
+  float a=fbm(q+11.), b=fbm(q*2.3+w*2.+41.), st=fbm(q*1.7+w*1.2+71.);
+  float band=exp(-pow((d.y*.86+d.x*.34+d.z*.12+w.x*.35)*2.3,2.));
+  float gas=smoothstep(-.12,.42,a)*(.35+band), hell=pow(smoothstep(-.02,.5,b+a*.5),1.6)*band;
+  float staub=smoothstep(.0,.3,st)*band;
+  vec3 c=vec3(.004,.010,.020)+vec3(.022,.105,.20)*gas*1.25+vec3(.16,.34,.46)*hell*1.5+vec3(1.,.44,.14)*pow(max(0.,b*1.7+.1),2.2)*band*1.5;
+  c*=mix(1.,.16,staub); aus=vec4(c,1.); }`;
+// andere Welten als Rundbild
+const FS_MEER = RAUSCH + RICHTUNG + `
+vec3 so=normalize(vec3(.25,.10,1.));
+vec3 himmel(vec3 d){ float h=max(d.y,0.), s=max(dot(d,so),0.); vec3 c=mix(vec3(1.05,.50,.20),vec3(.09,.22,.42),pow(h,.42));
+  c+=vec3(1.,.42,.12)*pow(s,6.)*.7+vec3(1.,.75,.4)*pow(s,90.)*1.6+vec3(1.,.85,.6)*30.*smoothstep(.9994,.9997,s);
+  vec2 q=d.xz/(h+.07); float n=fbm(vec3(q*vec2(.5,1.4),3.)), w=smoothstep(.02,.42,n)*smoothstep(.0,.16,h);
+  return mix(c,mix(vec3(.30,.16,.17),vec3(1.5,.75,.38),smoothstep(.45,.05,n)+pow(s,8.)),w*.85); }
+void main(){ vec3 d=dir(); vec3 c;
+  if(d.y>0.){ c=himmel(d); } else { float t=1./(-d.y+.004); vec2 p=d.xz*t; float fe=1./(1.+t*.05);
+    vec3 n=vec3(fbm(vec3(p*vec2(1.2,2.2),1.)),0.,fbm(vec3(p*vec2(1.2,2.2),9.)))*.9*fe; n=normalize(vec3(n.x,1.,n.z));
+    vec3 r=reflect(d,n); r.y=abs(r.y); float f=.03+.97*pow(1.-max(dot(-d,n),0.),5.);
+    c=vec3(.01,.045,.06)+himmel(r)*f; }
+  aus=vec4(c,1.); }`;
+const FS_WUESTE = RAUSCH + RICHTUNG + `
+void main(){ vec3 d=dir(), so=normalize(vec3(-.75,.32,.6)); float h=max(d.y,0.); float az=atan(d.x,d.z);
+  vec3 c=mix(vec3(1.05,.62,.36),vec3(.22,.36,.52),pow(h,.5)); c+=vec3(1.,.7,.4)*pow(max(dot(d,so),0.),40.)*1.4+vec3(20.,16.,10.)*smoothstep(.9992,.9996,dot(d,so));
+  vec3 pz=normalize(vec3(.32,.42,.85)); float R=.24; vec3 rx=normalize(cross(vec3(.25,1.,.1),pz)), ry=cross(pz,rx); vec2 q=vec2(dot(d,rx),dot(d,ry)); float r=length(q);
+  if(dot(d,pz)>0.){ if(r<R){ vec3 n=vec3(q/R,sqrt(max(0.,1.-r*r/(R*R)))); float l=max(0.,dot(n,normalize(vec3(-.8,.2,.55)))); float b=n3(vec3(3.,n.y*9.+n3(vec3(q*9.,2.))*.6,1.)); c+=mix(vec3(.85,.60,.42),vec3(.62,.40,.30),b+.5)*l*.95*smoothstep(R,R*.985,r); }
+    vec2 e=mat2(.94,-.34,.34,.94)*q; e.y*=4.4; float k=length(e); float ri=smoothstep(R*1.28,R*1.31,k)*smoothstep(R*2.15,R*2.1,k)*(.45+.55*smoothstep(-.3,.3,n3(vec3(k*70.,1.,2.))))*(1.-.8*smoothstep(R*1.72,R*1.735,k)*smoothstep(R*1.79,R*1.775,k)); if(r>R||e.y<0.) c=mix(c,vec3(1.05,.86,.66),ri*.72); }
+  for(int i=0;i<6;i++){ float k=float(i), y0=.10-.085*k-.012*k*k, am=.05+.022*k, fr=2.2+k*.5; vec2 ci=vec2(sin(az),cos(az))*fr;
+    float n=n3(vec3(ci,k*7.1)), dn=n3(vec3(vec2(sin(az+.03),cos(az+.03))*fr,k*7.1))-n; float ho=y0+am*(1.-abs(n)*2.2);
+    float kante=smoothstep(-.003,.003,ho-d.y); float seite=smoothstep(-.02,.02,dn*sign(n)+.0*k); float ab=(ho-d.y)/am;
+    vec3 s=mix(vec3(.36,.16,.10),vec3(1.15,.62,.30),seite*.9)*(.75+.25*exp(-ab*1.5)); s*=.93+.14*n3(vec3(az*60.,d.y*160.+n*30.,k));
+    c=mix(c,mix(s,vec3(1.,.62,.38),exp(-k*.62)*.8),kante); }
+  aus=vec4(c,1.); }`;
+const FS_WINTER = RAUSCH + RICHTUNG + `
+void main(){ vec3 d=dir(); float h=max(d.y,0.), az=atan(d.x,d.z); vec3 c=mix(vec3(.05,.13,.20),vec3(.008,.018,.045),pow(h,.5));
+  vec3 g=floor(d*120.); vec3 z=h3(ivec3(g)+300); float s=length(fract(d*120.)-.5-(z-.5)*.5); c+=smoothstep(.16,.0,s)*step(.985,z.x)*2.2*(.4+z.y);
+  float w=n3(vec3(sin(az)*1.7,cos(az)*1.7,1.))*.6+n3(vec3(sin(az)*5.,cos(az)*5.,4.))*.14; float f=d.y-.30-w; float st=.6+.8*n3(vec3(sin(az)*34.,cos(az)*34.,d.y*1.3));
+  float v=smoothstep(-.03,.03,f)*exp(-max(f,0.)*5.2)*max(0.,st)*smoothstep(-.25,.35,n3(vec3(sin(az)*1.1,cos(az)*1.1,7.))+.15);
+  c+=(vec3(.10,.95,.52)*exp(-max(f,0.)*9.)+vec3(.30,.16,.62)*.55)*v*1.5;
+  for(int i=0;i<4;i++){ float k=float(i); vec2 ci=vec2(sin(az),cos(az)); float n=0.,a=.5; vec3 q=vec3(ci*(2.4+k*1.1),k*5.3); for(int j=0;j<4;j++){ n+=a*(1.-abs(n3(q))*2.); q*=2.1; a*=.48; }
+    float ho=-.03-.10*k+(n-.55)*(.42-.05*k); float ab=ho-d.y; float li=smoothstep(-.15,.25,n3(vec3(az*22.,d.y*30.,k*3.))+.3*n3(vec3(az*60.,d.y*70.,k)));
+    vec3 sch=mix(vec3(.02,.045,.07),vec3(.22,.42,.46),li*exp(-ab*3.)); sch=mix(sch,vec3(.05,.13,.19),exp(-k*.9)*.75); c=mix(c,sch,smoothstep(-.002,.002,ab)); }
+  aus=vec4(c,1.); }`;
+
+// das eigentliche Bild
+const FS_BILD = RAUSCH + `
+uniform mat3 uDreh; uniform vec2 uFeld, uP0; uniform vec4 uSatz; uniform vec3 uB1, uB2;
+uniform float uL, uR, uKrit, uPix, uTor, uGross, uZeit, uTempo, uAn1, uAn2, uB1R, uB2R, uInnen, uTabN;
+uniform sampler2D uTab, uWolke, uHimmel, uSdf, uWelt1, uWelt2;
+float ellK(float k){ float a=1., g=sqrt(max(0.,1.-k*k)); for(int i=0;i<4;i++){ float h=.5*(a+g); g=sqrt(a*g); a=h; } return PI/(2.*a); }
+vec2 rund(vec3 d){ return vec2(atan(d.x,d.z)/(2.*PI)+.5, asin(clamp(d.y,-1.,1.))/PI+.5); }
+// scharfe Sterne auf der Himmelskugel, im Quellhimmel gerechnet: die Beugung zieht sie zu Bögen
+vec3 sterne(vec3 d, float n, float dicht, float px){ vec3 a=abs(d); vec2 q; float s; if(a.x>a.y&&a.x>a.z){ q=d.yz/a.x; s=d.x>0.?1.:2.; } else if(a.y>a.z){ q=d.xz/a.y; s=d.y>0.?3.:4.; } else { q=d.xy/a.z; s=d.z>0.?5.:6.; }
+  q=q*n+vec2(s*97.,s*31.); vec2 g=floor(q); vec3 z=h3(ivec3(ivec2(g)+500,int(n))); vec2 o=fract(q)-.5-(z.xy-.5)*.6; float r=max(px*n,.02+.05*fract(z.z*9.));
+  float b=step(1.-dicht,z.z)*pow(fract(z.z*733.),9.)*exp(-dot(o,o)/(r*r))*(.02*.02)/(r*r)*60.; return b*mix(vec3(1.,.70,.42),vec3(.62,.80,1.),fract(z.z*71.)); }
+float gWeg=0.;
+void kugel(vec3 M, float R, sampler2D w, float an, inout vec3 O, inout vec3 D, inout vec3 far, inout float tr){
+  vec3 o=M-O; float t=dot(o,D); if(t<=0.||an<=0.) return; vec3 q=O+D*t-M; float b=length(q); if(b>R*4.) return; vec3 qn=q/max(b,1e-5); float px=uPix*t;
+  if(b<R){ float k=min(b/R,.99995), f=2.*k*ellK(k); vec3 r=D*cos(f)+qn*sin(f); float lod=clamp(log2(1024.*px/(R*2.2)*(1.+2.*k*k/(1.001-k*k))),0.,8.);
+    vec3 c=textureLod(w,rund(r),lod).rgb*1.15; float m=smoothstep(0.,px*1.6,R-b); far+=tr*c*m*an; tr*=1.-m*an; }
+  else { float k=R/b, f=(2.*ellK(k)-PI)*an*smoothstep(4.,1.5,b/R); D=normalize(D*cos(f)-qn*sin(f)); O=M+q; gWeg+=t; } }
+void main(){
+  vec3 v=uDreh*normalize(vec3((vUv*2.-1.)*uFeld,1.)); float ca=v.z, sa=length(v.xy); vec2 e=v.xy/max(sa,1e-5);
+  vec3 far=vec3(0.); float tr=1.; vec3 O, D; float hell=1.;
+  if(uInnen>.5){ O=vec3(uP0,uL); D=v; }
+  else { float al=atan(sa,ca);
+    if(al<uKrit){ float x=1.-pow(max(0.,1.-al/uKrit),.4); float phi=texture(uTab,vec2((x*(uTabN-1.)+.5)/uTabN,.25)).r; float b=min(sa*uR,.99999); O=vec3(uP0+e*phi,0.); D=vec3(e*b,sqrt(1.-b*b)); }
+    else { float x=pow((al-uKrit)/(PI-uKrit),.4); float phi=texture(uTab,vec2((x*(uTabN-1.)+.5)/uTabN,.75)).r; vec3 r=vec3(e*sin(phi),-cos(phi));
+      vec2 u=rund(r); vec3 c=textureLod(uHimmel,u,0.).rgb; float st=uPix*1.1; c+=sterne(r,26.,.4,st)*.9+sterne(r,60.,.4,st)*.45+sterne(r,9.,.35,st)*2.2;
+      float rand=exp(-(al-uKrit)*26.); c+=vec3(.20,.42,.62)*rand*.10; aus=vec4(c,1.); return; } }
+  kugel(uB1,uB1R,uWelt1,uAn1,O,D,far,tr);
+  kugel(uB2,uB2R,uWelt2,uAn2,O,D,far,tr);
+  // das Tor: vier Buchstaben aus Licht, mit etwas Tiefe
+  float dl=uTor-O.z; if(tr>.001&&D.z*dl>0.){ vec3 s=vec3(0.); float an=0.;
+    for(int i=0;i<8;i++){ float k=float(i); float t=(uTor+k*.010*uGross-O.z)/D.z; vec2 p=O.xy+D.xy*t; p=p/uGross*uSatz.x*.5; p.y=-p.y; vec2 u=(p+uSatz.xy*.5+uSatz.z)/(uSatz.xy+2.*uSatz.z);
+      if(u.x>0.&&u.x<1.&&u.y>0.&&u.y<1.){ float sd=textureLod(uSdf,u,0.).r, w=uPix*abs(t)/uGross*uSatz.x*.5/max(.25,abs(D.z)); float m=smoothstep(w*.7,-w*.7,sd);
+        vec3 li=vec3(1.,.36,.08)*1.25*exp(-k*.16); if(i==0){ float fern=n3(vec3(p*2.2,uZeit*.12))*.6+n3(vec3(p*5.1+7.,uZeit*.2))*.35; li=mix(vec3(1.,.40,.10)*1.7,vec3(1.,.70,.33)*3.2,smoothstep(0.,.085,-sd))*(1.+fern*.7); }
+        s+=(1.-an)*m*li; an+=(1.-an)*m; if(i==0){ s+=vec3(1.,.55,.22)*.16*exp(-max(sd,0.)*7.)*(1.-m); } } }
+    far+=tr*s; tr*=1.-an; }
+  // die Wolkenschalen
+  if(tr>.003){ float sT=max(length(D.xy),1e-4); vec2 E=D.xy/sT; float pe=dot(O.xy,E), pp=dot(O.xy,O.xy); float R=.46;
+    for(int i=0;i<9;i++){ float k=float(i); float x=-pe+sqrt(max(0.,R*R-pp+pe*pe)); float s=x/sT; vec3 h=O+D*s; s+=gWeg;
+      float m=floor(R*4.6+.5), az=atan(h.y,h.x)/(2.*PI)+k*.137; float per=2.9; vec2 uv=vec2(az*m+k*.37,h.z/per+k*.413);
+      float tang=uPix*s*max(1.,uInnen<.5?uR*.6:1.); vec2 du=vec2(tang*m/(2.*PI*R),0.), dv=vec2(0.,tang/sT/per+uTempo*.004);
+      vec4 T=textureGrad(uWolke,uv,du,dv); float sw=mix(.60,.40,min(1.,k/4.)); float den=smoothstep(sw,sw+.42,T.r);
+      vec3 zt=vec3(-h.xy*.9,uTor-h.z); float lt=length(zt); zt/=lt; float ab=1./(.22+lt*lt*.85);
+      float li=clamp(.34+zt.z*T.a*3.6+dot(zt.xy,vec2(-h.y,h.x)/R)*T.b*2.6,0.,1.9);
+      float mund=smoothstep(.0,.7,h.z), nah=smoothstep(.10,.55,s), tief=exp(-s*.20);
+      float saum=den*(1.-den)*4.; vec3 c=vec3(1.,.50,.17)*li*li*ab*(.30+1.05*saum); c+=vec3(1.,.36,.09)*ab*ab*.05*(1.-den);
+      c+=vec3(.020,.105,.20)*(.10+1.15*pow(clamp(.5-T.a*2.6-T.b*.8,0.,1.6),1.6))*(.55+.6*saum)*tief;
+      c+=(vec3(.30,.55,.85)*.55*tief+vec3(1.,.66,.34)*ab*.55)*T.g*(.10+.45*den);
+      float a=den*mix(.62,.9,min(1.,k/5.))*mund*nah; far+=tr*c*a;
+      // Sterne im Schacht, bei Fahrt zu Strichen gezogen
+      vec2 z=vec2(az*2.*PI*R*9.,h.z*3.2); float nz=floor(2.*PI*R*9.); z.x=fract(az)*nz; vec2 g=floor(z); vec2 r2=h2(ivec2(g)+ivec2(i*911+77,i*37+4000)); vec2 f=fract(z)-.5-(r2-.5)*.5;
+      float bx=max(tang*nz/(2.*PI*R)*.8,.018), by=max(tang/sT*3.2*.8,.018+uTempo*.05); float ss=step(.86,fract(r2.x*57.))*(.12+3.2*pow(fract(r2.y*37.),7.))*exp(-f.x*f.x/(bx*bx)-f.y*f.y/(by*by))*(.018*.022)/(bx*by);
+      far+=tr*ss*mix(vec3(.55,.78,1.),vec3(1.,.74,.46),fract(r2.y*91.))*mund*nah*5.*(.25+r2.y);
+      tr*=1.-a; R*=1.29; }
+    // ganz hinten: gegenüberliegende Seite des runden Raums, ferne Galaxien werden zu Bögen und Ringen
+    float x=PI/sT; for(int i=0;i<2;i++){ float zl=floor((O.z+D.z*x*.0)/3.)*3.+3.*float(i)+2.6-0.; float dz=zl-O.z; float ps=dz/D.z*sT; if(D.z>.02){ vec2 o=(PI-ps)*E; vec2 r2=h2(ivec2(int(zl*2.)+9,i+70)); vec2 q=o-(r2-.5)*.22; q=mat2(.8,.6,-.6,.8)*q; q.y*=2.4; float g=exp(-dot(q,q)*46.); far+=tr*vec3(.50,.74,1.)*g*.42*smoothstep(5.4,3.6,dz); } }
+    far+=tr*vec3(.004,.010,.018); }
+  aus=vec4(far,1.); }`;
+
+// Nachlauf
+const FS_HELL = `uniform sampler2D uT; uniform vec2 uE; void main(){ vec3 c=vec3(0.); for(int y=0;y<2;y++)for(int x=0;x<2;x++) c+=min(texture(uT,vUv+(vec2(float(x),float(y))*2.-1.)*uE).rgb,vec3(9.)); c*=.25; float l=max(c.r,max(c.g,c.b)); aus=vec4(c*smoothstep(.45,1.7,l),1.); }`;
+const FS_BAHN = `uniform sampler2D uT; uniform vec2 uM; uniform float uW; void main(){ vec3 s=vec3(0.); float g=0.,w=1.; vec2 d=(uM-vUv)*uW; for(int i=0;i<8;i++){ s+=texture(uT,vUv+d*float(i)/8.).rgb*w; g+=w; w*=.86; } aus=vec4(s/g,1.); }`;
+const FS_KLEIN = `uniform sampler2D uT; uniform vec2 uE; void main(){ vec3 c=texture(uT,vUv).rgb*4.; c+=texture(uT,vUv+uE).rgb+texture(uT,vUv-uE).rgb+texture(uT,vUv+vec2(uE.x,-uE.y)).rgb+texture(uT,vUv+vec2(-uE.x,uE.y)).rgb; aus=vec4(c/8.,1.); }`;
+const FS_GROSS = `uniform sampler2D uT,uV; uniform vec2 uE; uniform float uA; void main(){ vec3 c=vec3(0.); c+=texture(uT,vUv+vec2(-uE.x*2.,0)).rgb+texture(uT,vUv+vec2(uE.x*2.,0)).rgb+texture(uT,vUv+vec2(0,uE.y*2.)).rgb+texture(uT,vUv-vec2(0,uE.y*2.)).rgb;
+  c+=2.*(texture(uT,vUv+uE).rgb+texture(uT,vUv-uE).rgb+texture(uT,vUv+vec2(uE.x,-uE.y)).rgb+texture(uT,vUv+vec2(-uE.x,uE.y)).rgb); aus=vec4(texture(uV,vUv).rgb+c/12.*uA,1.); }`;
+const FS_ENDE = RAUSCH + `uniform sampler2D uT,uS,uW,uErst; uniform vec2 uM, uGr; uniform float uZug, uFlut, uEin, uKorn, uSei;
+vec3 film(vec3 x){ x*=.82; return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.); }
+void main(){ vec2 r=vUv-uM; float w=dot(r*vec2(uSei,1.),r*vec2(uSei,1.)); vec3 c=vec3(0.), g=vec3(0.); float ruck=h2(ivec2(gl_FragCoord.xy)+7).x-.5;
+  for(int i=0;i<6;i++){ float k=(float(i)+.5+ruck)/6.; vec2 u=vUv-r*(k*uZug*w+(k-.5)*.0045*w); vec3 f=vec3(1.1-k*1.2,1.-abs(k-.5)*1.2,k*1.2-.1)+.35; c+=texture(uT,u).rgb*f; g+=f; }
+  c/=g; c+=texture(uS,vUv).rgb*vec3(.050,.042,.034)+texture(uW,vUv).rgb*vec3(.20,.115,.045);
+  vec2 m=(vUv-.5)*vec2(uSei,1.); c*=1.-.42*smoothstep(.35,1.05,length(m));
+  c=c+vec3(1.,.80,.52)*uFlut*uFlut*7.+c*uFlut*2.; c=film(c); c=pow(c,vec3(1./2.2)); c=mix(c,c*c*(3.-2.*c),.22);
+  float n=h2(ivec2(gl_FragCoord.xy)+ivec2(int(uKorn)*61,int(uKorn)*17)).x+h2(ivec2(gl_FragCoord.xy)+ivec2(int(uKorn)*61+900,int(uKorn)*17)).y-1.;
+  c+=n*(.012+.012*(1.-c.g)); if(uEin<1.) c=mix(texture(uErst,vUv).rgb,c,uEin); aus=vec4(c,1.); }`;
+
+// ---------------------------------------------------------------- Lichtwege: Schlund mit Radius 1, Trichter der Weite M
+const TRICHTER = .55, TABN = 160, TAB = new Float32Array(TABN * 2);
+const xr = l => 2 * l / (Math.PI * TRICHTER);
+function radius(l) { if (l <= 0) return 1; const x = xr(l); return 1 + TRICHTER * (x * Math.atan(x) - .5 * Math.log(1 + x * x)); }
+const radius1 = l => l <= 0 ? 0 : 2 / Math.PI * Math.atan(xr(l));
+// Strahl vom Ort l0 (vor der Mündung) mit Winkel al zur Achse; liefert den durchlaufenen Winkel bis zum Schlund bzw. bis weit draußen
+function strahl(l0, al) {
+    const b = radius(l0) * Math.sin(al), bb = b * b; let l = l0, vl = -Math.cos(al), phi = 0;
+    for (let i = 0; i < 260; i++) {
+        const r = radius(l), h = .035 + .055 * l * (vl > 0 ? 1.6 : 1);
+        const vm = vl + .5 * h * bb * radius1(l) / (r * r * r), ln = l + h * vm;
+        if (ln <= 0) { const t = l / (l - ln); return phi + b / (r * r) * h * t; }
+        const rn = radius(ln), rm = .5 * (r + rn); phi += h * b / (rm * rm); vl = vm + .5 * h * bb * radius1(ln) / (rn * rn * rn); l = ln;
+        if (l > 14 && vl > 0) return phi + Math.asin(Math.min(1, b / rn));
+    }
+    return phi;
+}
+let tabStand = NaN;
+function tabelle(l) {      // l = Weg vor der Mündung (> 0)
+    if (Math.abs(l - tabStand) < 1e-4) return; tabStand = l;
+    const kr = Math.asin(1 / radius(l));
+    for (let i = 0; i < TABN; i++) {
+        const x = i / (TABN - 1);
+        TAB[i] = strahl(l, kr * (1 - Math.pow(1 - Math.min(x, .9985), 2.5)));
+        TAB[TABN + i] = strahl(l, kr + (Math.PI - kr) * Math.pow(Math.max(x, .004), 2.5));
+    }
+    gl.bindTexture(gl.TEXTURE_2D, T.tab); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TABN, 2, gl.RED, gl.FLOAT, TAB);
+}
+
+// ---------------------------------------------------------------- Drehbuch (Sekunden der Filmzeit)
+const LANG = 54, T_MUND = 11, T_TOR = 47.5, FAHRT = .235, TOR0 = .92;
+const HOCHKANT = () => innerWidth < innerHeight * .9;
+function feld() { const a = innerWidth / innerHeight; return HOCHKANT() ? [.60, .60 / a] : a > 1.5 ? [.62 * Math.min(a, 2.1), .62 * Math.min(a, 2.1) / a] : [.93, .93 / a]; }
+function anteil(t) {      // Breite des Tors als Anteil der Bildbreite
+    const h = HOCHKANT(), a = h ? .50 : .37, b = h ? .62 : .47, c = h ? .74 : .62;
+    let f = t < T_MUND ? misch(a, b, weich(-2, T_MUND, t)) : misch(b, c, Math.pow(klemm((t - T_MUND) / 30, 0, 1), 1.3));
+    if (t > 40) { const u = (t - 40) / (T_TOR - 40); f *= Math.exp(3.4 * u * u * u + .35 * u * u); }
+    return f;
+}
+const ort = t => (t - T_MUND) * FAHRT;
+// drei andere Welten schweben im Schacht: Ort auf der Achse, Querlage (Winkel), Abstand, Größe
+function kugeln(t) {
+    const L = ort(t), h = HOCHKANT(), all = [
+        { z: ort(24.2), w: h ? 1.32 : .92, r: h ? .45 : .345, R: h ? .10 : .115, welt: 0 },
+        { z: ort(33.2), w: h ? 3.95 : 3.72, r: h ? .41 : .335, R: .128, welt: 1 },
+        { z: ort(42.0), w: h ? 2.15 : 2.42, r: h ? .41 : .345, R: .115, welt: 2 }];
+    const v = all.filter(k => k.z > L - .35).sort((a, b) => a.z - b.z).slice(0, 2);
+    return v.map(k => ({ o: [Math.cos(k.w) * k.r, Math.sin(k.w) * k.r, k.z], R: k.R * weich(1.02, .62, k.z - L), welt: k.welt, an: k.z - L < 1 ? 1 : 0 }));
+}
+
+// ---------------------------------------------------------------- Zustand
+let zeit = 0, tempo = 1, schub = 0, blick = [0, 0], blickV = [0, 0], ziel = [0, 0], quer = [0, 0], querV = [0, 0], halten = 0, guete = 1, bildNr = 0, uhr = 0;
+if (RUHE) zeit = [2.2, 3.5, 21.6, 43.6][MOMENT] || 2.2;
+const START = zeit;
+function schritt(dt) {
+    const an = (finger.size ? weich(.18, .9, halten) : 0);
+    if (finger.size) halten += dt; else halten = 0;
+    schub = Math.max(0, schub - dt * .45);
+    const zt = (WENIG ? .25 : 1) * (1 + (WENIG ? 1 : 3.2) * Math.max(an, weich(0, .5, schub)));
+    tempo += (zt - tempo) * (1 - Math.exp(-dt * 2.2));
+    if (!RUHE) zeit += dt * tempo * (zeit > T_TOR ? Math.min(1, 1 / Math.max(.3, tempo)) : 1);
+    if (zeit >= LANG) zeit -= LANG;
+    const f = tasten.x || tasten.y ? .9 : 0;
+    if (!finger.size) { const k = Math.exp(-dt * .9); ziel[0] = f ? klemm(ziel[0] + tasten.x * dt * f, -.8, .8) : ziel[0] * k; ziel[1] = f ? klemm(ziel[1] + tasten.y * dt * f, -.6, .6) : ziel[1] * k; }
+    for (let i = 0; i < 2; i++) {      // Blick und Querlage mit Masse und Dämpfung
+        const w = 3.4; blickV[i] += ((ziel[i] - blick[i]) * w * w - 2 * w * blickV[i]) * dt; blick[i] += blickV[i] * dt;
+        const zq = klemm(ziel[i] * .34, -.19, .19) * (i ? .8 : 1), wq = 1.7; querV[i] += ((zq - quer[i]) * wq * wq - 2 * wq * querV[i]) * dt; quer[i] += querV[i] * dt;
+    }
+}
+function dreh(gi, ni, ro) {      // Spaltenweise: rechts, oben, vorn
+    const cg = Math.cos(gi), sg = Math.sin(gi), cn = Math.cos(ni), sn = Math.sin(ni), cr = Math.cos(ro), sr = Math.sin(ro);
+    const v = [sg * cn, sn, cg * cn], r = [cg, 0, -sg], o = [-sg * sn, cn, -cg * sn];
+    return [r[0] * cr + o[0] * sr, r[1] * cr + o[1] * sr, r[2] * cr + o[2] * sr, o[0] * cr - r[0] * sr, o[1] * cr - r[1] * sr, o[2] * cr - r[2] * sr, ...v];
+}
+
+// ---------------------------------------------------------------- Aufbau
+let S = null, zweizeilig = null;
+function schrift() {
+    const z = HOCHKANT(); if (zweizeilig === z && T.sdf) return; zweizeilig = z; S = satz(z); const F = abstandsfeld(S);
+    if (T.sdf) gl.deleteTexture(T.sdf); T.sdf = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, T.sdf);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, F.nx, F.ny, 0, gl.RED, gl.FLOAT, F.d);
+    for (const [k, w] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, w);
+}
+function kacheln(n, b, h, teile, werte, stufen) {      // teure Vorarbeit in Streifen, je Bild einer
+    const breite = Math.ceil(b / teile);
+    for (let i = 0; i < teile; i++) aufgaben.push(() => { const w = typeof werte === 'function' ? werte() : werte; male(n, w, Z[stufen], [i * breite, 0, breite, h]); });
+}
+const WURZEL = document.documentElement, RAHMEN = window.parent !== window;      // im Umschalter steht so lange das Vorschaubild
+function baue() {
+    WURZEL.dataset.vorstufe = '1';
+    P = {}; T = {}; Z = {}; aufgaben = []; bereit = false; seitFertig = 0; tabStand = NaN; zweizeilig = null; groesseAlt = '';
+    parallel = gl.getExtension('KHR_parallel_shader_compile');
+    if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error('keine Fließkomma-Ziele');
+    gl.getExtension('OES_texture_float_linear'); const an = gl.getExtension('EXT_texture_filter_anisotropic');
+    LEER = gl.createVertexArray(); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    programm('erst', FS_ERST); schrift();
+    for (const [n, q] of [['wolke1', FS_WOLKE1], ['wolke2', FS_WOLKE2], ['himmel', FS_HIMMEL], ['meer', FS_MEER], ['wueste', FS_WUESTE], ['winter', FS_WINTER], ['bild', FS_BILD], ['hell', FS_HELL], ['bahn', FS_BAHN], ['klein', FS_KLEIN], ['gross', FS_GROSS], ['ende', FS_ENDE]]) programm(n, q);
+    T.tab = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, T.tab); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R16F, TABN, 2);
+    for (const [k, w] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, w);
+    Z.w1 = flaeche(1024, 1024, { wieder: gl.REPEAT }); Z.w2 = flaeche(1024, 1024, { wieder: gl.REPEAT, stufen: true });
+    if (an) { gl.bindTexture(gl.TEXTURE_2D, Z.w2.t); gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, 4); }
+    Z.himmel = flaeche(1536, 768, { wieder: gl.REPEAT, wiederY: gl.CLAMP_TO_EDGE });
+    for (const n of ['meer', 'wueste', 'winter']) Z[n] = flaeche(768, 384, { wieder: gl.REPEAT, wiederY: gl.CLAMP_TO_EDGE, stufen: true });
+    const rauf = n => aufgaben.push(() => { gl.bindTexture(gl.TEXTURE_2D, Z[n].t); gl.generateMipmap(gl.TEXTURE_2D); });
+    kacheln('wolke1', 1024, 1024, 8, {}, 'w1'); aufgaben.push(() => male('wolke2', { uT: Z.w1 }, Z.w2)); rauf('w2');
+    kacheln('himmel', 1536, 768, 12, {}, 'himmel');
+    for (const n of ['meer', 'wueste', 'winter']) { kacheln(n, 768, 384, 4, {}, n); rauf(n); }
+}
+let groesseAlt = '';
+function groesse() {
+    let d = Math.min(devicePixelRatio || 1, 2), b = Math.round(innerWidth * d), h = Math.round(innerHeight * d);
+    const zu = Math.sqrt(Math.min(1, 2.6e6 / (b * h))); b = Math.round(b * zu); h = Math.round(h * zu);
+    const g = guete * Math.sqrt(Math.min(1, 1.7e6 / (b * h))), sb = Math.max(64, Math.round(b * g)), sh = Math.max(64, Math.round(h * g)), id = [b, h, sb, sh].join();
+    if (id === groesseAlt) return false; groesseAlt = id;
+    if (el.width !== b || el.height !== h) { el.width = b; el.height = h; }
+    schrift();
+    for (const k of ['bild', 'erst', 'b0', 'b1', 'b2', 'b3', 'b4', 'g0', 'g1', 'g2', 'g3']) weg(Z[k]);
+    Z.bild = flaeche(sb, sh); Z.erst = flaeche(b >> 1, h >> 1, { form: gl.RGBA8 });
+    let x = Math.max(8, sb >> 2), y = Math.max(8, sh >> 2); Z.b0 = flaeche(x, y); Z.g3 = flaeche(x, y); Z.g0 = flaeche(x, y);
+    for (let i = 1; i < 5; i++) { x = Math.max(4, x >> 1); y = Math.max(4, y >> 1); Z['b' + i] = flaeche(x, y); if (i < 4) Z['c' + i] && weg(Z['c' + i]); Z['c' + i] = flaeche(x, y); }
+    return true;
+}
+const satzwerte = () => [S.b, S.h, RAND, 0];
+function erstbild(ziel) { const F = feld(); male('erst', { uSdf: T.sdf, uFeld: F, uSatz: satzwerte(), uBreit: F[0] * anteil(START) }, ziel); }
+
+function zeichne() {
+    delete WURZEL.dataset.vorstufe;
+    const F = feld(), t = zeit, L = ort(t), innen = L >= 0, vor = Math.max(-L, 0), r = radius(vor), krit = innen ? Math.PI / 2 : Math.asin(1 / r);
+    if (!innen) tabelle(vor);
+    const wieg = WENIG ? .4 : 1, u = uhr, bew = RUHE ? 0 : 1;
+    const sx = Math.sin(u * .23) * .035 * wieg * bew, sy = Math.sin(u * .31 + 1) * .028 * wieg * bew;
+    const gi = blick[0] + sx, ni = blick[1] + sy, ro = Math.sin(u * .17) * .05 * wieg * bew - blickV[0] * .10 + Math.sin(t * .21) * .06;
+    const M = dreh(gi, ni, ro);
+    // Größe und Ort des Tors: gewünschte Bildbreite -> Entfernung (im Schacht) oder Größe (davor, über die gebogenen Lichtwege)
+    const ta = Math.max(.02, F[0] * anteil(t)); let W = HOCHKANT() ? .27 : .43, tor;
+    if (innen) tor = L + W / ta;
+    else { tor = W / (F[0] * anteil(T_MUND)); const al = Math.atan(ta), b = Math.min(.98, Math.sin(al) * r); W = strahl(vor, al) + tor * b / Math.sqrt(1 - b * b); }
+    const q = [quer[0] + Math.sin(u * .19) * .02 * bew, quer[1] + Math.sin(u * .27) * .015 * bew], ein = innen ? weich(0, .6, L) : 0;
+    const K = kugeln(t), W3 = [Z.meer, Z.wueste, Z.winter], k1 = K[0], k2 = K[1], lee = [0, 0, -99];
+    const pix = 2 * F[1] / Z.bild.h, flut = weich(T_TOR - 2.6, T_TOR - .2, t) * (1 - weich(T_TOR + .4, LANG - .4, t)) * (WENIG ? .45 : 1);
+    const nachTor = t > T_TOR ? 1 : 0;
+    if (nachTor) {      // hinter dem Tor beginnt die Reise wieder: gleiche Ansicht wie am Anfang, noch im Licht
+        const alt = zeit; zeit = t - LANG; zeichneSzene(F, zeit, M, pix, q, flut); zeit = alt; return;
+    }
+    szene(F, L, r, krit, innen, tor, W, M, pix, [q[0] * ein, q[1] * ein], k1, k2, W3, lee, flut, t);
+}
+function zeichneSzene(F, t, M, pix, q, flut) {
+    const L = ort(t), vor = -L, r = radius(vor); tabelle(vor);
+    const ta = F[0] * anteil(t), tor = (HOCHKANT() ? .27 : .43) / (F[0] * anteil(T_MUND)), al = Math.atan(ta), b = Math.min(.98, Math.sin(al) * r), W = strahl(vor, al) + tor * b / Math.sqrt(1 - b * b);
+    const K = kugeln(t); szene(F, L, r, Math.asin(1 / r), false, tor, W, M, pix, [0, 0], K[0], K[1], [Z.meer, Z.wueste, Z.winter], [0, 0, -99], flut, t);
+}
+function szene(F, L, r, krit, innen, tor, W, M, pix, q, k1, k2, W3, lee, flut, t) {
+    const zug = (tempo - 1) * .02 + .012 + weich(41, T_TOR, t) * .03;
+    male('bild', { uDreh: M, uFeld: F, uP0: q, uSatz: satzwerte(), uB1: k1 ? k1.o : lee, uB2: k2 ? k2.o : lee, uB1R: k1 ? k1.R : .1, uB2R: k2 ? k2.R : .1, uAn1: k1 ? k1.an : 0, uAn2: k2 ? k2.an : 0,
+        uL: L, uR: r, uKrit: krit, uPix: pix, uTor: tor, uGross: W, uZeit: uhr, uTempo: tempo - 1, uInnen: innen ? 1 : 0, uTabN: TABN,
+        uTab: T.tab, uWolke: Z.w2, uHimmel: Z.himmel, uSdf: T.sdf, uWelt1: k1 ? W3[k1.welt] : Z.meer, uWelt2: k2 ? W3[k2.welt] : Z.meer }, Z.bild);
+    // Mitte des Tors im Bild (für Lichtbahnen und Zug)
+    const o = [-q[0], -q[1], innen ? tor - L : 1], x = M[0] * o[0] + M[1] * o[1] + M[2] * o[2], y = M[3] * o[0] + M[4] * o[1] + M[5] * o[2], z = Math.max(.05, M[6] * o[0] + M[7] * o[1] + M[8] * o[2]);
+    const m = [klemm(.5 + .5 * x / z / F[0], -1, 2), klemm(.5 + .5 * y / z / F[1], -1, 2)];
+    male('hell', { uT: Z.bild, uE: [1 / Z.bild.b, 1 / Z.bild.h] }, Z.b0);
+    male('bahn', { uT: Z.b0, uM: m, uW: .10 }, Z.g3); male('bahn', { uT: Z.g3, uM: m, uW: .62 }, Z.g0);
+    for (let i = 1; i < 5; i++) male('klein', { uT: Z['b' + (i - 1)], uE: [.5 / Z['b' + i].b, .5 / Z['b' + i].h] }, Z['b' + i]);
+    let v = Z.b4; for (let i = 3; i >= 1; i--) { male('gross', { uT: v, uV: Z['b' + i], uE: [.5 / v.b, .5 / v.h], uA: .8 }, Z['c' + i]); v = Z['c' + i]; }
+    const ein = RUHE || RAHMEN ? 1 : klemm(seitFertig / .9, 0, 1); if (ein < 1) erstbild(Z.erst);
+    male('ende', { uT: Z.bild, uS: v, uW: Z.g0, uErst: Z.erst, uM: m, uGr: [el.width, el.height], uZug: zug, uFlut: flut, uEin: ein * ein * (3 - 2 * ein), uKorn: RUHE ? 1 : bildNr % 512, uSei: el.width / el.height }, null);
+}
+
+// ---------------------------------------------------------------- Klang: eigene Synthese, erst nach der ersten Berührung
+let ton = null;
+function klangAn() {
+    if (ton || WENIG && false) { if (ton && ton.c.state === 'suspended') ton.c.resume(); return; }
+    const A = window.AudioContext || window.webkitAudioContext; if (!A) return;
+    try {
+        const c = new A(), aus = c.createGain(), hall = c.createConvolver(), n = c.sampleRate, I = c.createBuffer(2, n * 4, n);
+        for (let k = 0; k < 2; k++) { const d = I.getChannelData(k); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 2.6); }
+        hall.buffer = I; const nass = c.createGain(); nass.gain.value = .5; hall.connect(nass); nass.connect(aus); aus.connect(c.destination); aus.gain.value = 0; aus.gain.setTargetAtTime(.5, c.currentTime, 2.5);
+        const tief = c.createBiquadFilter(); tief.type = 'lowpass'; tief.frequency.value = 260; tief.Q.value = .6; tief.connect(hall); const tr = c.createGain(); tr.gain.value = .5; tief.connect(tr); tr.connect(aus);
+        [55, 82.41, 110.3, 164.6, 220.8].forEach((f, i) => { const o = c.createOscillator(), g = c.createGain(), m = c.createOscillator(), mg = c.createGain(); o.type = i % 2 ? 'triangle' : 'sawtooth'; o.frequency.value = f; g.gain.value = [.16, .10, .06, .035, .02][i]; m.frequency.value = .05 + i * .023; mg.gain.value = g.gain.value * .6; m.connect(mg); mg.connect(g.gain); o.connect(g); g.connect(tief); o.start(); m.start(); });
+        const R = c.createBuffer(1, n * 3, n), d = R.getChannelData(0); let s = 0; for (let i = 0; i < d.length; i++) { s = s * .97 + (Math.random() * 2 - 1) * .03; d[i] = s * 6; }
+        const q = c.createBufferSource(); q.buffer = R; q.loop = true; const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 300; bp.Q.value = .7; const wg = c.createGain(); wg.gain.value = 0; q.connect(bp); bp.connect(wg); wg.connect(aus); wg.connect(hall); q.start();
+        const cg = c.createGain(); cg.gain.value = 0; cg.connect(hall); [329.6, 440, 554.4, 659.3, 880].forEach((f, i) => { const o = c.createOscillator(); o.frequency.value = f * (1 + (i - 2) * .0008); const g = c.createGain(); g.gain.value = .05; o.connect(g); g.connect(cg); o.start(); });
+        ton = { c, tief, bp, wg, cg, aus };
+    } catch (e) { ton = null; }
+}
+function klang() {
+    if (!ton) return; const j = ton.c.currentTime, innen = weich(T_MUND - 4, T_MUND + 3, zeit) * (1 - weich(T_TOR, T_TOR + 3, zeit)), nah = weich(33, T_TOR, zeit) * (1 - weich(T_TOR + 1, LANG, zeit));
+    ton.tief.frequency.setTargetAtTime(200 + 500 * innen + 260 * (tempo - 1) + 900 * nah, j, .4); ton.bp.frequency.setTargetAtTime(240 + 300 * innen + 240 * (tempo - 1), j, .3);
+    ton.wg.gain.setTargetAtTime(.05 + .16 * innen + .10 * (tempo - 1), j, .4); ton.cg.gain.setTargetAtTime(nah * .8, j, .8);
+}
+
+// ---------------------------------------------------------------- Bedienung
+const finger = new Map(), tasten = { x: 0, y: 0 };
+let wach = 0;
+el.addEventListener('pointerdown', e => { finger.set(e.pointerId, [e.clientX, e.clientY]); el.setPointerCapture(e.pointerId); el.classList.add('zieht'); klangAn(); wach = 3; el.focus({ preventScroll: true }); });
+el.addEventListener('pointermove', e => {
+    const f = finger.get(e.pointerId); wach = 3; const m = Math.min(innerWidth, innerHeight);
+    if (f) { ziel[0] = klemm(ziel[0] - (e.clientX - f[0]) / m * 1.5, -2.6, 2.6); ziel[1] = klemm(ziel[1] + (e.clientY - f[1]) / m * 1.5, -1.1, 1.1); f[0] = e.clientX; f[1] = e.clientY; }
+    else if (e.pointerType === 'mouse' && !tasten.x && !tasten.y) { ziel[0] = (e.clientX / innerWidth - .5) * .34; ziel[1] = -(e.clientY / innerHeight - .5) * .24; }
+});
+for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(n, e => { finger.delete(e.pointerId); if (!finger.size) el.classList.remove('zieht'); });
+el.addEventListener('wheel', e => { e.preventDefault(); schub = Math.min(1.6, schub + Math.abs(e.deltaY) * .0012); }, { passive: false });
+el.addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('keydown', e => {
+    const k = { ArrowLeft: ['x', -1], ArrowRight: ['x', 1], ArrowUp: ['y', 1], ArrowDown: ['y', -1] }[e.key];
+    if (k) { tasten[k[0]] = k[1]; e.preventDefault(); klangAn(); } else if (e.key === 'Enter' || e.key === ' ') { schub = 2.2; e.preventDefault(); klangAn(); }
+    wach = 3;
+});
+addEventListener('keyup', e => { if (/Arrow(Left|Right)/.test(e.key)) tasten.x = 0; if (/Arrow(Up|Down)/.test(e.key)) tasten.y = 0; });
+addEventListener('blur', () => { tasten.x = tasten.y = 0; finger.clear(); });
+addEventListener('resize', () => { wach = 3; });
+document.addEventListener('visibilitychange', () => { letzte = 0; if (ton) document.hidden ? ton.c.suspend() : ton.c.resume(); });
+
+// ---------------------------------------------------------------- Ablauf
+let letzte = 0, summe = 0, zahl = 0, lange = 0, fertigBilder = 0;
+function tempoPruefen(ms) {      // zu langsam: weniger Bildpunkte rechnen, Größe der Ausgabe bleibt
+    if (RUHE || seitFertig < 1.2 || guete <= .42) return;
+    if (ms > 260) { if (++lange > 1) { lange = summe = zahl = 0; guete = Math.max(.42, guete * .68); } return; }
+    summe += ms; if (++zahl === 16) { const m = summe / zahl; summe = zahl = lange = 0; if (m > 27) guete = Math.max(.42, guete * (m > 45 ? .72 : .86)); }
+}
+function bild(jetzt) {
+    if (!verloren) requestAnimationFrame(bild); else return;
+    if (document.hidden) { letzte = 0; return; }
+    const ms = letzte ? jetzt - letzte : 16; letzte = jetzt; const dt = Math.min(ms / 1000, .06);
+    try {
+        groesse();
+        if (!bereit) {
+            erstbild(null);
+            if (Object.keys(P).every(uebersetzt)) { for (let i = 0; i < (RUHE ? 6 : 2) && aufgaben.length; i++) aufgaben.shift()(); if (!aufgaben.length) { gl.deleteTexture(Z.w1.t); bereit = true; } }
+            return;
+        }
+        if (RUHE && fertigBilder > 4 && wach <= 0) return;
+        fertigBilder++; wach -= dt; seitFertig += dt; uhr += RUHE ? 0 : dt * (WENIG ? .4 : 1); bildNr++;
+        tempoPruefen(ms); schritt(dt); zeichne(); klang();
+    } catch (e) { verloren = true; console.error(e.message); ersatzbild(); }
+}
+ersatzbild(); document.documentElement.classList.remove('ohne-gl');
+try {
+    gl = el.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+    if (!gl) throw new Error('kein WebGL2');
+    el.addEventListener('webglcontextlost', e => { e.preventDefault(); verloren = true; });
+    el.addEventListener('webglcontextrestored', () => { verloren = false; letzte = 0; guete = Math.max(.42, guete * .7); baue(); requestAnimationFrame(bild); });
+    baue();
+    if (RUHE) { groesse(); while (aufgaben.length) aufgaben.shift()(); bereit = true; zeichne(); }      // Standbild: alles sofort
+    requestAnimationFrame(bild);
+} catch (e) { verloren = true; console.error(e.message); ersatzbild(); }
+</script>
+</body>
+</html>

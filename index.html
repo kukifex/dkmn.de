@@ -96,6 +96,7 @@
         if (!rahmen || e.source !== rahmen.contentWindow || !e.data || !e.data.dkmn) { return; }
         var was = e.data.dkmn, w = e.data.wert;
         if (was === 'bereit') { zeigeRahmen(rahmen); }
+        else if (was === 'vorstufe') { clearTimeout(warte); warte = setTimeout(zeigeRahmen, 60000, rahmen); }      // baut noch: Vorschaubild länger stehen lassen
         else if (was === 'tempo') { tempo = Math.min(1, Math.max(.35, +w || 1)); }
         else if (was === 'taste') { taste({ key: w, preventDefault: function () { } }); }
         else if (was === 'verloren') {                   // Grafiktreiber hat abgebrochen. Nicht noch einmal versuchen: nach dem zweiten Abbruch sperrt der Browser die Grafik der ganzen Seite

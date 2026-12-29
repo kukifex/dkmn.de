@@ -63,15 +63,14 @@ function ersatzbild() {                                             // sofort si
 
 // ---------------------------------------------------------------- WebGL
 let gl = null;
-function programm(vs, fs) {
+// Erst alle Shader anstoßen, dann abfragen: Direct3D übersetzt sie so nebeneinander statt nacheinander
+function anstossen(vs, fs) {
     const p = gl.createProgram();
-    for (const [t, q] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
-        const s = gl.createShader(t); gl.shaderSource(s, '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;precision highp sampler2DShadow;\n' + q); gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s));
-        gl.attachShader(p, s);
-    }
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p));
+    for (const [t, q] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const s = gl.createShader(t); gl.shaderSource(s, '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;precision highp sampler2DShadow;\n' + q); gl.compileShader(s); gl.attachShader(p, s); }
+    gl.linkProgram(p); return p;
+}
+function programm(p) {
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getAttachedShaders(p).map(s => gl.getShaderInfoLog(s)).join('') + gl.getProgramInfoLog(p));
     const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0;
     for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i).name.replace('[0]', ''); u[a] = gl.getUniformLocation(p, a); }
     return { p, u };
@@ -220,8 +219,8 @@ float fbm(vec2 p){return rau(p)*.55+rau(p*2.1+3.7)*.28+rau(p*4.3+9.1)*.17;}
 vec3 himmel(vec3 d){float y=max(d.y,0.);vec3 c=mix(vec3(1.02,.60,.34),vec3(.88,.72,.55),smoothstep(0.,.13,y));c=mix(c,vec3(.36,.58,.64),smoothstep(.07,.34,y));c=mix(c,vec3(.050,.20,.37),smoothstep(.24,.85,y));c+=vec3(.42,.20,.06)*pow(max(dot(d,normalize(vec3(-.9,.12,-.42))),0.),6.);
     float a=atan(d.x,-d.z),h=.030+.040*rau(vec2(a*3.1,1.))+.014*rau(vec2(a*11.,5.)),k=.012+.030*rau(vec2(a*4.7,8.))+.008*rau(vec2(a*19.,2.));c=mix(vec3(.66,.47,.40),c,smoothstep(-.0012,.0012,d.y-h));c=mix(vec3(.34,.31,.36),c,smoothstep(-.0012,.0012,d.y-k));return c;}
 // Farbe der Stoffe; q > 0: Textur mit q Bildpunkten je Einheit
-vec3 stoff(int m,vec2 u,float q){if(q>0.)u=(floor(u*q)+.5)/q;float n=fbm(u*(m==0?2.3:3.)),k=1.-smoothstep(0.,.07,abs(fbm(u*(m==0?1.7:2.4)+vec2(7.,3.))-.5));
-    if(m==0){vec2 t=floor(u/${KACHEL});float s=mod(t.x+t.y,2.),z=zu(t+3.);n=fbm(u*2.3+z*40.);k=1.-smoothstep(0.,.06,abs(fbm(u*1.7+z*31.)-.5));vec3 c=mix(vec3(.70,.635,.53),vec3(.105,.135,.14),s);c*=.86+.28*n;c=mix(c,mix(vec3(.50,.42,.33),vec3(.42,.46,.44),s),k*.38);vec2 f=abs(fract(u/${KACHEL}+.5)-.5)*${KACHEL};return c*(1.-.45*step(min(f.x,f.y),.006));}
+vec3 stoff(int m,vec2 u,float q){if(q>0.)u=(floor(u*q)+.5)/q;vec2 t=floor(u/${KACHEL});float s=mod(t.x+t.y,2.),z=zu(t+3.);float n=fbm(m==0?u*2.3+z*40.:u*3.),k=1.-smoothstep(0.,m==0?.06:.07,abs(fbm(m==0?u*1.7+z*31.:u*2.4+vec2(7.,3.))-.5));
+    if(m==0){vec3 c=mix(vec3(.70,.635,.53),vec3(.105,.135,.14),s);c*=.86+.28*n;c=mix(c,mix(vec3(.50,.42,.33),vec3(.42,.46,.44),s),k*.38);vec2 f=abs(fract(u/${KACHEL}+.5)-.5)*${KACHEL};return c*(1.-.45*step(min(f.x,f.y),.006));}
     if(m==1)return vec3(.64,.125,.055)*(.80+.40*n);if(m==2)return vec3(.60,.555,.48)*(.84+.32*n)-k*.05;if(m==3)return vec3(.93,.86,.74);if(m==4)return vec3(.035,.11,.30);return mix(vec3(.66,.60,.50)*(.80+.40*n),vec3(.44,.39,.33),k*.5);}
 vec2 grate(float a){return vec2(.030+.040*rau(vec2(a*3.1,1.))+.014*rau(vec2(a*11.,5.)),.012+.030*rau(vec2(a*4.7,8.))+.008*rau(vec2(a*19.,2.)));}
 vec3 ton(vec3 c){c=pow(max(c,0.),vec3(1.16))*.60;c=c*(2.51*c+.03)/(c*(2.43*c+.59)+.14);return pow(clamp(c,0.,1.),vec3(1./2.2));}
@@ -236,27 +235,28 @@ void main(){vec3 p=aP;vP=p;vN=aN;vM=int(aU.z+.5);p.y*=uSp;vec4 q=uVP*vec4(p,1.);
 const FSM = GEMEIN + `in vec3 vP,vN,vL;in vec4 vU;flat in int vM;uniform int uE;uniform vec3 uO;uniform vec2 uB;uniform mat4 uSM;uniform sampler2DShadow uSh;uniform sampler2D uSp2;uniform vec4 uKi;out vec4 aus;
 float schatten(vec3 p,vec3 n,float r,int k){vec4 q=uSM*vec4(p+n*.018,1.);vec3 s=q.xyz*.5+.5;s.z-=.0011;if(k==0)return texture(uSh,s);float a=zu(gl_FragCoord.xy)*6.283,o=0.;for(int i=0;i<14;i++){float f=sqrt((float(i)+.5)/14.)*r;o+=texture(uSh,s+vec3(cos(a)*f,sin(a)*f,0.));a+=2.39996;}return o/14.;}
 vec3 dunst(vec3 c,vec3 p,float k){float t=length(p-uO);return mix(c,DUNST,1.-exp(-t*t*k*.5));}
-vec3 umwelt(vec3 p,vec3 r){if(r.y>=0.)return himmel(r);float t=-p.y/r.y;vec3 q=p+r*t;return dunst(stoff(0,q.xz,0.)*(SF*SONNE.y/3.1416+vec3(.24,.33,.40)),q,.0022);}
-void main(){if(uE==3){aus=vec4(.052,.070,.115,1.);return;}
+vec3 boden(vec3 p,vec3 r){float t=-p.y/r.y;vec3 q=p+r*t;return dunst(stoff(0,q.xz,0.)*(SF*SONNE.y/3.1416+vec3(.24,.33,.40)),q,.0022);}
+void koerper(){if(uE==3){aus=vec4(.052,.070,.115,1.);return;}
     vec3 n=normalize(vN),c;int m=vM;
     if(uE==4){vec3 g=normalize(cross(dFdx(vP),dFdy(vP)));if(dot(g,uO-vP)<0.)g=-g;n=g;}
     vec3 li=SF*max(dot(n,SONNE),0.)/3.1416+mix(vec3(.25,.19,.15),vec3(.24,.33,.38),n.y*.5+.5);
     vec3 glatt=m==0?mix(vec3(.70,.635,.53),vec3(.105,.135,.14),mod(floor(vU.x/${KACHEL})+floor(vU.y/${KACHEL}),2.)):m==1?vec3(.62,.125,.055):m==2?vec3(.58,.53,.45):m==3?vec3(.50,.53,.55):m==4?vec3(.04,.13,.36):vec3(.62,.56,.47);
     if(uE==1){aus=vec4(vierfarben(ton(dunst(glatt*li*1.05,vP,.004)),gl_FragCoord.xy,0.),1.);return;}
     if(uE==2){float s=dot(li,vec3(.33));s=floor(s*4.5+.35)/4.5;c=ton(dunst(glatt*vec3(1.02,1.,.96)*s*1.15,vP,.004));c=floor(c*9.+bayer(gl_FragCoord.xy)*.5+.25)/9.;aus=vec4(c,1.);return;}
+    vec2 u=uE==5?vU.xy/vU.z:vU.xy;vec3 alb=vec3(0.),v=normalize(uO-vP),r=reflect(-v,n),hi=vec3(0.);if(uE>4)alb=stoff(m,u,uE==5?26.:0.);
     if(uE==4){c=ton(dunst(glatt*li,vP,.003));aus=vec4(floor(c*20.+.5)/20.,1.);return;}
-    if(uE==5){vec2 u=vU.xy/vU.z;c=ton(dunst((m==3?vec3(.46,.49,.52)*(.6+.8*fbm(u*vec2(3.,9.))):stoff(m,u,26.))*vL*1.05,vP,.004));aus=vec4(floor(c*31.+bayer(gl_FragCoord.xy))/31.,1.);return;}
-    vec3 v=normalize(uO-vP),r=reflect(-v,n);
-    if(uE==6){c=stoff(m,vU.xy,0.)*vL;if(m==3)c=himmel(normalize(vec3(r.x,abs(r.y),r.z)))*vec3(.80,.78,.72);c+=vU.w*vec3(1.,.9,.75)*(m==4||m==3?.9:.12);if(m==0){vec2 d=abs(vP.xz-uKi.xy-vec2(.10,-.10))-uKi.zw;c*=1.-.50*exp(-length(max(d,0.))*5.);}aus=vec4(ton(dunst(c,vP,.0026)),1.);return;}
+    if(uE==5){c=ton(dunst((m==3?vec3(.46,.49,.52)*(.6+.8*fbm(u*vec2(3.,9.))):alb)*vL*1.05,vP,.004));aus=vec4(floor(c*31.+bayer(gl_FragCoord.xy))/31.,1.);return;}
+    bool sp=m==3||m==4;hi=himmel(uE<8?normalize(vec3(r.x,abs(r.y),r.z)):m==0||sp?r:vec3(r.x,abs(r.y),r.z));if(uE>7&&sp&&r.y<0.)hi=boden(vP,r);     // was sich spiegelt
+    if(uE==6){c=alb*vL;if(m==3)c=hi*vec3(.80,.78,.72);c+=vU.w*vec3(1.,.9,.75)*(m==4||m==3?.9:.12);if(m==0){vec2 d=abs(vP.xz-uKi.xy-vec2(.10,-.10))-uKi.zw;c*=1.-.50*exp(-length(max(d,0.))*5.);}aus=vec4(ton(dunst(c,vP,.0026)),1.);return;}
     // ab hier Licht je Bildpunkt
-    vec2 u=vU.xy;vec3 alb=stoff(m,u,0.);if(m==1||m==2||m==5){float a=fbm(u*22.),b=fbm(u*22.+vec2(.25,0.)),d=fbm(u*22.+vec2(0.,.25));vec3 t=normalize(cross(vec3(0.,1.,.001),n)),w=cross(n,t);n=normalize(n+(t*(a-b)+w*(a-d))*.28);}
+    if(m==1||m==2||m==5){float a=fbm(u*22.),b=fbm(u*22.+vec2(.25,0.)),d=fbm(u*22.+vec2(0.,.25));vec3 t=normalize(cross(vec3(0.,1.,.001),n)),w=cross(n,t);n=normalize(n+(t*(a-b)+w*(a-d))*.28);}
     vec3 h=normalize(v+SONNE);float nl=max(dot(n,SONNE),0.),nh=max(dot(n,h),0.),nv=max(dot(n,v),0.);
-    if(uE==7){float s=schatten(vP,vN,0.,0);c=alb*(SF*nl*s/3.1416+vec3(.22,.23,.25));if(m==3)c=vec3(.20,.21,.22)+himmel(normalize(vec3(r.x,abs(r.y),r.z)))*.45;c+=SF*s*pow(nh,m==1?24.:m<3?50.:m==5?18.:140.)*(m==1?.05:m==5?.04:.30);aus=vec4(ton(dunst(c,vP,.0022)),1.);return;}
+    if(uE==7){float s=schatten(vP,vN,0.,0);c=alb*(SF*nl*s/3.1416+vec3(.22,.23,.25));if(m==3)c=vec3(.20,.21,.22)+hi*.45;c+=SF*s*pow(nh,m==1?24.:m<3?50.:m==5?18.:140.)*(m==1?.05:m==5?.04:.30);aus=vec4(ton(dunst(c,vP,.0022)),1.);return;}
     float s=schatten(vP,vN,.0034,1),ao=1.;if(m==1)ao=.55+.45*smoothstep(0.,.35,vP.y);if(m==0){vec2 d=abs(vP.xz-uKi.xy)-uKi.zw;ao=1.-.45*exp(-length(max(d,0.))*4.5);}if(m==5)ao=.6+.4*smoothstep(0.,.5,vP.y);
     c=alb*(SF*nl*s/3.1416+mix(vec3(.27,.20,.15),vec3(.25,.35,.42),n.y*.5+.5)*ao);float f=pow(1.-nv,5.);
-    if(m==3)c=umwelt(vP,r)*vec3(.95,.88,.76);else if(m==4)c+=umwelt(vP,r)*(.04+.96*f)+SF*s*pow(nh,300.)*3.;else if(m==0){vec2 q=gl_FragCoord.xy/uB;vec4 g=vec4(0.);float a=zu(gl_FragCoord.xy)*6.283;for(int i=0;i<6;i++){float k=sqrt((float(i)+.5)/6.)*.0016;g+=texture(uSp2,q+vec2(cos(a),sin(a)*1.6)*k);a+=2.39996;}g/=6.;vec3 w=mix(himmel(r),g.rgb/max(g.a,.001),g.a);c+=w*(.04+.80*f);}
-    else c+=himmel(vec3(r.x,abs(r.y),r.z))*(.02+.28*f)*ao+SF*s*pow(nh,30.)*.06;
-    c=dunst(c,vP,.0022);if(uKi.w<-5.){aus=vec4(c,1.);return;}aus=vec4(ton(c),1.);}`;
+    if(m==3)c=hi*vec3(.95,.88,.76);else if(m==4)c+=hi*(.04+.96*f)+SF*s*pow(nh,300.)*3.;else if(m==0){vec2 q=gl_FragCoord.xy/uB;vec4 g=vec4(0.);float a=zu(gl_FragCoord.xy)*6.283;for(int i=0;i<6;i++){float k=sqrt((float(i)+.5)/6.)*.0016;g+=texture(uSp2,q+vec2(cos(a),sin(a)*1.6)*k);a+=2.39996;}g/=6.;vec3 w=mix(hi,g.rgb/max(g.a,.001),g.a);c+=w*(.04+.80*f);}
+    else c+=hi*(.02+.28*f)*ao+SF*s*pow(nh,30.)*.06;
+    c=dunst(c,vP,.0022);if(uKi.w<-5.){aus=vec4(c,1.);return;}aus=vec4(ton(c),1.);}void main(){koerper();}`;
 // Himmel je Stufe
 const FSH = GEMEIN + `uniform int uE;uniform vec2 uB,uK;uniform vec3 uR,uFw;uniform float uSy;out vec4 aus;
 // Strichhimmel der beiden Drahtstufen: Netz der Himmelskugel und Umriss der Bergketten
@@ -341,7 +341,7 @@ const SHW = 2048, PROBEN = 160;
 const W = {
     aufbau() {
         if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error('keine Gleitkomma-Ziele');
-        P = { m: programm(VSM, FSM), h: programm(VOLL, FSH), k: programm(VSK, FSK), t: programm(VST, FST), w: programm(VOLL, FSW), z: programm(VOLL, FSZ) }; leer = gl.createVertexArray(); G = {}; Q = []; PT = null; this.mass = '';
+        const q = Object.fromEntries(Object.entries({ m: [VSM, FSM], h: [VOLL, FSH], k: [VSK, FSK], t: [VST, FST], w: [VOLL, FSW], z: [VOLL, FSZ] }).map(([n, [v, f]]) => [n, anstossen(v, f)])); P = {}; for (const n in q) P[n] = programm(q[n]); leer = gl.createVertexArray(); G = {}; Q = []; PT = null; this.mass = '';
         const A = abstandsfeld(); this.sd = textur(A.b, A.h, gl.R16F, gl.RED, gl.FLOAT, gl.LINEAR, A.D);
         const t = this.tief = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, SHW, SHW); for (const f of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, f, gl.LINEAR); for (const f of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, f, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
