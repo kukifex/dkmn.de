@@ -334,7 +334,7 @@ const FS_H = HIMMEL + `uniform vec3 uX,uY,uZ;uniform vec2 uB;out vec4 aus;void m
 const FS_W = RAU + `uniform sampler2D uS,uN;uniform vec3 uX,uY,uZ,uP,uLicht;uniform vec2 uB;uniform mat4 uM;uniform float uT;out vec4 aus;
 vec2 neig(vec2 p){return (texture(uN,p/2.7+vec2(uT*.055,uT*.03)).rg-.5)*.62+(texture(uN,p.yx/9.3+vec2(-uT*.021,uT*.026)).rg-.5).yx*.55+(texture(uN,p/37.+vec2(uT*.006,-uT*.008)).rg-.5)*.34;}
 vec3 spiegel(vec3 p,vec3 r){float t=(p.z+4.)/max(-r.z,.02);t=r.z<0.?min(t,600.):600.;vec3 q=vec3(p.x+r.x*t,-(r.y*t),p.z+r.z*t);vec4 s=uM*vec4(q,1);vec2 u=s.xy/s.w*.5+.5;return textureLod(uS,clamp(u,vec2(.002),vec2(.998)),1.35).rgb;}
-void main(){
+void teil(){
     vec2 q=gl_FragCoord.xy/uB*2.-1.;vec3 d=normalize(uZ+uX*q.x+uY*q.y);if(d.y>-.0004)discard;
     float t=-uP.y/d.y;vec3 p=uP+d*t;float ufer=187.+1.2*sin(p.x*.071)+1.7*(vn(p.xz*.13)-.5);float s=.235,tg=((uP.z-ufer)*s-uP.y)/(d.y-s*d.z);vec3 g=uP+d*tg;
     if(tg>0.&&g.z>ufer-.2&&(p.z>ufer||uP.z<ufer)&&g.z<400.){                          // Wiesenhang
@@ -344,7 +344,8 @@ void main(){
     float st=mix(.0055,.0125,fern)*ruh;float j=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));vec3 c=vec3(0);float fr=0.;
     for(int i=0;i<9;i++){float f=(float(i)+mix(j,.5,fern))/9.,a=6.2832*fract(float(i)*.618+j*.37*(1.-fern)),r=sqrt(-2.*log(1.-f*.965));vec2 m=n+st*r*vec2(cos(a),sin(a));vec3 N=normalize(vec3(-m.x,1.,-m.y));float co=max(dot(-d,N),.015);vec3 R=reflect(d,N);R.y=abs(R.y)+.0008;float F=.02+.98*pow(1.-co,5.);c+=spiegel(p,R)*F;fr+=F;}
     c/=9.;fr/=9.;vec3 tief=vec3(.0030,.0085,.0135)+uLicht*.004*exp(-length(p.xz)*.012);c+=tief*(1.-fr);float saum=smoothstep(.9,.0,abs(ufer-p.z-.6-.35*sin(uT*.8+p.x*.3)));c+=vec3(.05,.07,.10)*saum*.35*vn(p.xz*5.);
-    aus=vec4(c,1);}`;
+    aus=vec4(c,1);}
+void main(){teil();}`;
 const VS_D = `layout(location=0)in vec3 aP;layout(location=1)in vec3 aV;layout(location=2)in vec3 aC;uniform mat4 uM;uniform vec2 uB;uniform float uSp,uPx,uFok,uBl,uMin,uVer,uGr;out vec2 vQ;flat out vec4 vA;flat out vec3 vC;
 void main(){
     vec3 p=aP,q=aP-aV*uVer;p.y*=uSp;q.y*=uSp;vec4 a=uM*vec4(p,1),b=uM*vec4(q,1);gl_Position=vec4(3,3,3,1);vQ=vec2(0);vA=vec4(1);vC=aC;if(a.w<.7)return;if(b.w<.5)b=a;
