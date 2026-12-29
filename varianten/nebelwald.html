@@ -452,7 +452,7 @@ function tempoPruefen(ms) {
     if (RUHE || seitFertig < 1.3 || guete <= .45) return; if (ms > 260) { if (++lange > 1) { lange = summe = zahl = 0; guete = Math.max(.45, guete * .7); } return; }
     summe += ms; if (++zahl === 16) { const m = summe / zahl; summe = zahl = lange = 0; if (m > 27) guete = Math.max(.45, guete * (m > 45 ? .74 : .87)); }
 }
-function anfang() { mass(); gang = ZB - STAND - .6 + (RUHE ? .6 : 0); if (MOMENT === 2) { gang = 2.2; blick = [-.30, .05]; ziel = [...blick]; } if (MOMENT === 3) { gang = ZB - 9; flug = 1.7; } if (RUHE) zeit = 4; }
+function anfang() { mass(); gang = ZB - STAND - .6 + (RUHE ? .6 : 0); if (MOMENT === 2) { gang = 2.2; blick = [-.30, .05]; ziel = [...blick]; } if (MOMENT === 3) { gang = ZB - 9; flug = 1.7; } if (MOMENT === 4) gang = ZB - .9; if (MOMENT === 5) gang = ZB + 4.5; if (RUHE) zeit = 4; }
 function bild(jetzt) {
     if (verloren) return; requestAnimationFrame(bild); if (document.hidden) { letzte = 0; return; }
     const ms = letzte ? jetzt - letzte : 16, dt = Math.min(ms / 1000, .06); letzte = jetzt;
